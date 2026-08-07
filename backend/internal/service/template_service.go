@@ -140,9 +140,18 @@ func (s *TemplateService) UpdateTemplate(ctx context.Context, id uuid.UUID, upda
 	existing.Subject = updates.Subject
 	existing.Body = updates.Body
 	existing.Description = updates.Description
-	existing.Variables = updates.Variables
+	// Only overwrite Variables / ProviderTemplates when they were actually
+	// provided (SetVariables/SetProviderTemplates always emit "[]" or "[...]",
+	// never ""). This keeps a partial update (e.g. rename-only PUT) from
+	// wiping existing variable lists or provider template mappings.
+	if updates.Variables != "" {
+		existing.Variables = updates.Variables
+	}
 	existing.Provider = updates.Provider
 	existing.ProviderTemplate = updates.ProviderTemplate
+	if updates.ProviderTemplates != "" {
+		existing.ProviderTemplates = updates.ProviderTemplates
+	}
 	existing.IsActive = updates.IsActive
 
 	// Update in repository

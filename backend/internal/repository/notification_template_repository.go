@@ -14,6 +14,12 @@ type NotificationTemplateRepository interface {
 	GetByID(ctx context.Context, id uuid.UUID) (*models.NotificationTemplate, error)
 	GetByName(ctx context.Context, name string, notifType models.NotificationType) (*models.NotificationTemplate, error)
 	GetByKey(ctx context.Context, key string) (*models.NotificationTemplate, error)
+
+	// GetByKeyAndTenant retrieves a template by key, preferring a tenant-scoped
+	// template (tenant_id = ?) and falling back to the global one
+	// (tenant_id IS NULL). Used by the send pipeline so per-tenant template
+	// mappings resolve correctly when a tenant sends with a bare template key.
+	GetByKeyAndTenant(ctx context.Context, key string, tenantID *uuid.UUID) (*models.NotificationTemplate, error)
 	GetAll(ctx context.Context, limit, offset int) ([]*models.NotificationTemplate, int64, error)
 	GetByType(ctx context.Context, notifType models.NotificationType) ([]*models.NotificationTemplate, error)
 	Update(ctx context.Context, template *models.NotificationTemplate) error
@@ -112,6 +118,59 @@ func (r *notificationTemplateRepository) GetByKey(ctx context.Context, key strin
 		return nil, result.Error
 	}
 
+	return &template, nil
+}
+
+// GetByKeyAndTenant fetches a template by key with tenant-aware resolution.
+// Priority: tenant-specific template > global template (tenant_id IS NULL).
+func (r *notificationTemplateRepository) GetByKeyAndTenant(ctx context.Context, key string, tenantID *uuid.UUID) (*models.NotificationTemplate, error) {
+	r.logger.Debug(logging.Postgres, logging.Select, "Getting template by key and tenant", map[logging.ExtraKey]interface{}{
+		"key":      key,
+		"tenantId": tenantID,
+	})
+
+	var template models.NotificationTemplate
+
+	// First, try to find a tenant-specific template.
+	if tenantID != nil {
+		result := r.db.WithContext(ctx).
+			Where("key = ? AND tenant_id = ?", key, *tenantID).
+			First(&template)
+
+		if result.Error == nil {
+			r.logger.Debug(logging.Postgres, logging.Select, "Found tenant-specific template", map[logging.ExtraKey]interface{}{
+				"templateId": template.ID,
+				"key":        key,
+				"tenantId":   tenantID,
+			})
+			return &template, nil
+		}
+
+		if result.Error != gorm.ErrRecordNotFound {
+			r.logger.Error(logging.Postgres, logging.Select, result.Error.Error(), map[logging.ExtraKey]interface{}{
+				"key":      key,
+				"tenantId": tenantID,
+			})
+			return nil, result.Error
+		}
+	}
+
+	// Fall back to the global template.
+	result := r.db.WithContext(ctx).
+		Where("key = ? AND tenant_id IS NULL", key).
+		First(&template)
+
+	if result.Error != nil {
+		r.logger.Error(logging.Postgres, logging.Select, result.Error.Error(), map[logging.ExtraKey]interface{}{
+			"key": key,
+		})
+		return nil, result.Error
+	}
+
+	r.logger.Debug(logging.Postgres, logging.Select, "Found global template", map[logging.ExtraKey]interface{}{
+		"templateId": template.ID,
+		"key":        key,
+	})
 	return &template, nil
 }
 

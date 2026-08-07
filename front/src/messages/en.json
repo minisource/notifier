@@ -260,7 +260,14 @@
     "provider_mapping": "Provider Mappings",
     "missing_variables": "Missing Variables",
     "empty_body": "No body content defined",
-    "no_mappings_hint": "No provider-specific templates defined. The main template name or key will be used as a fallback."
+    "no_mappings_hint": "No provider-specific templates defined. The main template name or key will be used as a fallback.",
+    "mapper_hint": "These mappings act as a mapper between the logical template key and the real template name on the provider panel. At send time the tenant-specific mapping wins, then the global mapping, then the template name/key as fallback — e.g. if a caller always sends \"verify\", you can map it to \"verify_new\" for one specific tenant.",
+    "mapping_provider": "Provider",
+    "mapping_tenant_scope": "Tenant Scope (Optional)",
+    "mapping_template_key": "Provider Template Key",
+    "all_tenants": "All Tenants (Global)",
+    "template_key_required": "Template key is required",
+    "mapping_invalid_hint": "Fill in the template key for every mapping before saving."
   },
   "reminders": {
     "title": "Reminders",

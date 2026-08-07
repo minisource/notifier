@@ -296,42 +296,21 @@ func (a *SMSHandlerAdapter) sendSMSViaProvider(ctx context.Context, notification
 
 	// Look up SMS template from database if template key is provided
 	if templateKey != "" {
-		// 1. Try resolving using the new unified NotificationTemplate
+		// 1. Try resolving using the unified NotificationTemplate. The lookup is
+		// tenant-aware: a tenant-scoped template row wins, then the global row,
+		// so per-tenant provider template mappings resolve correctly.
 		var unifiedTemplate *models.NotificationTemplate
 		var utErr error
 		if notification.TemplateID != nil {
 			unifiedTemplate, utErr = a.service.templateRepo.GetByID(ctx, *notification.TemplateID)
 		} else {
-			unifiedTemplate, utErr = a.service.templateRepo.GetByKey(ctx, templateKey)
+			unifiedTemplate, utErr = a.service.templateRepo.GetByKeyAndTenant(ctx, templateKey, notification.TenantID)
 		}
 
 		if utErr == nil && unifiedTemplate != nil {
-			// Find provider template key
-			providerTemplateKey := ""
-			providerTemplates := unifiedTemplate.ParseProviderTemplates()
-			var fallbackKey string
-			for _, pt := range providerTemplates {
-				if pt.Provider == config.Provider {
-					if pt.TenantID != "" && notification.TenantID != nil && pt.TenantID == notification.TenantID.String() {
-						providerTemplateKey = pt.TemplateKey
-						break
-					}
-					if pt.TenantID == "" {
-						fallbackKey = pt.TemplateKey
-					}
-				}
-			}
-			if providerTemplateKey == "" {
-				providerTemplateKey = fallbackKey
-			}
-
-			// Fallback to name if not specified
-			if providerTemplateKey == "" {
-				providerTemplateKey = unifiedTemplate.Name
-				if providerTemplateKey == "" {
-					providerTemplateKey = unifiedTemplate.Key
-				}
-			}
+			// Find provider template key (tenant-scoped mapping > global mapping
+			// > template Name/Key).
+			providerTemplateKey := resolveProviderTemplateKey(unifiedTemplate, config.Provider, notification.TenantID)
 
 			if providerTemplateKey != "" {
 				params["template"] = providerTemplateKey
@@ -357,9 +336,11 @@ func (a *SMSHandlerAdapter) sendSMSViaProvider(ctx context.Context, notification
 			}
 		}
 
-		// 2. If not resolved via unified template, fallback to the legacy SMSTemplate repo
+		// 2. If not resolved via unified template, fallback to the legacy
+		// SMSTemplate repo. The notification's tenant is passed so tenant-scoped
+		// sms_templates rows (the legacy mapper) are honored.
 		if _, exists := params["template"]; !exists {
-			smsTemplate, err := a.service.smsTemplateRepo.GetByKeyAndProvider(ctx, templateKey, config.Provider, nil)
+			smsTemplate, err := a.service.smsTemplateRepo.GetByKeyAndProvider(ctx, templateKey, config.Provider, notification.TenantID)
 			if err != nil {
 				a.service.logger.Warn(logging.General, logging.Api,
 					"SMS template not found in database, using template key as-is",
@@ -579,6 +560,48 @@ func providerConfigToPush(p *models.Provider) (*push.ProviderConfig, error) {
 		cfg.Provider = p.Type
 	}
 	return cfg, nil
+}
+
+// resolveProviderTemplateKey picks the provider template name to use for the
+// given provider and notification tenant. Inside the template's
+// ProviderTemplates the precedence is:
+//  1. an entry scoped to the notification's tenant (tenantId matches),
+//  2. an entry with no tenant scope (global mapping),
+//  3. the template Name, then Key, as a last resort.
+//
+// This is the core of the per-provider/per-tenant template mapper: a caller
+// that always sends the logical key (e.g. "verify") gets the provider-specific
+// template name for its tenant (e.g. "verify_new") without duplicating
+// providers.
+func resolveProviderTemplateKey(template *models.NotificationTemplate, provider string, tenantID *uuid.UUID) string {
+	if template == nil {
+		return ""
+	}
+
+	providerTemplateKey := ""
+	var fallbackKey string
+	for _, pt := range template.ParseProviderTemplates() {
+		if pt.Provider != provider {
+			continue
+		}
+		if pt.TenantID != "" && tenantID != nil && pt.TenantID == tenantID.String() {
+			providerTemplateKey = pt.TemplateKey
+			break
+		}
+		if pt.TenantID == "" {
+			fallbackKey = pt.TemplateKey
+		}
+	}
+	if providerTemplateKey == "" {
+		providerTemplateKey = fallbackKey
+	}
+	if providerTemplateKey == "" {
+		providerTemplateKey = template.Name
+	}
+	if providerTemplateKey == "" {
+		providerTemplateKey = template.Key
+	}
+	return providerTemplateKey
 }
 
 // replacePlaceholder replaces {{key}} with value in template
