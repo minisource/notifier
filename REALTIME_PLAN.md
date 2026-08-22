@@ -96,21 +96,22 @@ WebSocket is already used for the user notification center and stays there.
       indicator; keep existing polling as fallback.
 
 ### Phase 2 — Notifier events & page wiring
-- [ ] Publish notification lifecycle events from worker/handlers (status transitions only).
-- [ ] Publish coalesced queue/worker stats; provider health/balance events; admin config events.
-- [ ] Wire pages: dashboard, notifications, deliveries, delivery-control, observability,
-      provider-logs, providers.
-- [ ] e2e/unit tests + manual validation against a running stack.
+- [x] Publish notification lifecycle events from worker/handlers (status transitions only).
+- [x] Publish coalesced queue/worker stats; provider health/balance events; admin config events.
+- [x] Wire pages: dashboard, notifications, deliveries, delivery-control, observability,
+      provider-logs, providers (via invalidation registry — hooks refetch REST).
+- [x] Unit tests for the new publish paths; full backend suite green. Manual runtime
+      validation of live SSE updates is still pending (needs a running stack).
 
 ### Phase 3 — Auth realtime
-- [ ] Backend: `internal/events` (shared pattern) + SSE endpoint under admin auth.
-- [ ] Publish login/session/user/role/tenant/settings/audit events (hook audit logger).
-- [ ] Cross-instance fan-out via Redis Pub/Sub.
-- [ ] Frontend: realtime client + invalidation map; wire users, roles, sessions,
-      login-logs, tenants, settings, audit pages.
+- [x] Backend: `internal/events` (bus + **Redis Pub/Sub relay** for cross-instance fan-out) + SSE endpoint `GET /v1/admin/events` (admin JWT group, both `/v1` and `/api/v1`).
+- [x] Publish login/session/user/role/tenant/settings/audit events — `logLoginAttempt` choke point (login.completed/login.failed/session.revoked), admin handlers, and a `PublishingAuditLogger` wrapper (audit.entry_created on every persisted audit entry).
+- [x] Cross-instance fan-out via Redis Pub/Sub (echo-guard by instance ID).
+- [x] Frontend: realtime client + invalidation map; wired via `useAdminRealtime` (connects only for admins), status dot in topbar; users, roles, sessions, login-logs, tenants, settings, audit pages covered by the registry.
+- [ ] Known coverage gaps: OAuth-provider and service-client mutations publish no event (other admins see changes on next poll/refetch).
 
 ### Phase 4 — Gateway & production hardening
-- [ ] Go gateway proxy: pass WS upgrade headers; no SSE buffering.
+- [x] Go gateway proxy: pass WS upgrade headers; no SSE buffering (hijack tunnel).
 - [ ] Env configuration for all modes (`REALTIME_MODE=ws|sse|polling|disabled`).
 - [ ] Docs + tests; update this plan's status/validation sections.
 
@@ -127,11 +128,15 @@ WebSocket is already used for the user notification center and stays there.
 | Item | Status | Notes |
 |---|---|---|
 | Repos committed before start | ✅ | notifier `7fb66d9`, comment `8785075`, ticket `461c1db`, feedback `e7f812f` (go-sdk/auth/gateway were clean) |
-| Phase 1 — events package | ⏳ pending | |
-| Phase 1 — SSE endpoint | ⏳ pending | |
-| Phase 1 — first published events | ⏳ pending | |
-| Phase 1 — frontend realtime client + registry | ⏳ pending | |
-| Phase 1 — app-shell mount + status indicator | ⏳ pending | |
-| Phase 2 — event coverage | ⏳ pending | |
-| Phase 3 — Auth | ⏳ pending | |
-| Phase 4 — Gateway + hardening | ⏳ pending | |
+| Phase 1 — events package | ✅ | `internal/events` — typed fan-out bus, 128-buffer, non-blocking publish, slow-consumer drop, `Close()` for shutdown, `Len()` for tests |
+| Phase 1 — SSE endpoint | ✅ | `GET /v1/admin/events` under admin group (jwt + RequireAdmin). `text/event-stream` + `X-Accel-Buffering: no`, 25s heartbeat comment, per-frame flush, exits + unsubscribes on flush failure (no leak) |
+| Phase 1 — first published events | ✅ | `delivery_control.state_changed` (pause/resume, sanitized) + `notification.created` (id/tenant/channel/status/priority only). Bus wired via `SetEventBus` in `services.go`; `Services.Events` + `AppContext.Events`; `Events.Close()` on shutdown in `main.go` |
+| Phase 1 — frontend realtime client + registry | ✅ | `admin-realtime-client.ts` — fetch-based SSE with `Authorization` header, exponential backoff + jitter, 60s heartbeat tolerance, 401 → offline (no infinite retry), visibility pause, single-connection guard. `admin-realtime-invalidation.ts` — event→queryKey registry (notifications, deliveries, providerAttempts, dashboard, delivery-control, providers, templates, reminders) |
+| Phase 1 — app-shell mount + status indicator | ✅ | `RealtimeStatusIndicator` in topbar (green/amber/red dot + live/sync label, tooltip), mounts `useAdminRealtime()` |
+| Phase 1 — validation | ✅ | `go build` ok; 9 unit tests (bus 6 + SSE 3 incl. disconnect-leak) pass; `tsc --noEmit` clean for all new files; locales parity 2/2. Pre-existing: eslint config crash + 16 `React` unused errors from uncommitted `tsconfig.json` (`jsx: react-jsx`) — not from this change |
+| Phase 2 — event coverage | ✅ | Worker publishes `notification.status_changed` (sending/sent/retrying/canceled/held) + coalesced `queue.stats_changed`/`worker.stats_changed` (10s ticker, busy counter, bounded DB read). Service publishes status changes on sync-send, manual retry (single + bulk + all), cancel. `BalanceService` publishes `provider.balance_changed` after every refresh (manual + scheduler). Handlers publish `admin.config_changed` (provider/template/settings) and `provider.health_changed` (POST health-check + test only). Frontend registry invalidates balance-health/detail/alerts + settings keys |
+| Phase 2 — validation | ✅ | `go build ./...` ok; full `go test ./...` green (worker/service/handlers/events included); 2 new worker publish tests pass; frontend `tsc --noEmit` clean for touched files; locales parity 2/2. Code review fixes applied (bulk-retry publish, balance settings/ack publish, bounded stats DB read) |
+| Phase 3 — Auth backend | ✅ | `internal/events` (bus + Redis relay with instance-ID echo guard); SSE `GET /v1/admin/events` under admin group (jwt + RequireRoles); login/logout events from `logLoginAttempt` (login.completed / login.failed / session.revoked); admin handler publishes (users/roles/permissions/tenants/members/settings/sessions); `PublishingAuditLogger` wraps `audit.NewService` → audit.entry_created; bus wired in services.go/handlers.go/router.go, `Events.Close()` on shutdown |
+| Phase 3 — Auth frontend | ✅ | `features/realtime/`: fetch-based SSE client (Authorization header, backoff, heartbeat tolerance, visibility pause, 401→offline), invalidation registry over `QUERY_KEYS` (login-logs, sessions, users, roles, permissions, tenants, settings, audit), `useAdminRealtime` (admin-only to avoid 403 retry loops), status dot in topbar, fa/en i18n keys |
+| Phase 3 — validation | ✅ | Auth: `go build ./...` ok, full `go test ./...` green (8 new events-bus tests incl. nil-redis degradation), gofmt clean, `tsc --noEmit` clean for touched files. Review fixes: audit.entry_created implemented (was dead), OTPVerify mapping removed (unused action), relay closure warn log, store-selector subscriptions. Manual runtime validation of live SSE updates still pending (needs a running stack) |
+| Phase 4 — Gateway streaming | ✅ | `internal/proxy` hijack tunnel: `isStreamingRequest` (WS upgrade OR `Accept: text/event-stream`) → `forwardStream` serializes the upstream request, `HijackSetNoResponse(true)` + `Hijack` → `runTunnel` (dial 10s, handshake 30s, then unbounded stream; relays upstream status line + headers verbatim via `ResponseHeader.WriteTo`; bidirectional `io.Copy`, closes both ends when one direction ends). Buffered path unchanged. Gateway routes: `notifier-admin-events` at `/v1/notifier/admin/events` (strip `/v1/notifier`, prefix `/v1`) so notifier SSE can't collide with auth's `/v1/admin/events` (auth-admin catch-all). Notifier frontend SSE URL → `${notifierRuntimeConfig.apiBaseUrl}/notifier/admin/events`. Tests: SSE streams chunk-by-chunk (500ms gap proves no buffering), WS 101 handshake + bidirectional echo through the tunnel, buffered JSON path unchanged; health tests re-derived from `healthFailThreshold`. Gateway `go build ./...` + full `go test ./...` green; notifier frontend `tsc --noEmit` clean. Known limits: non-streaming responses on SSE paths hold the tunnel until upstream closes; direct-backend `NEXT_PUBLIC_NOTIFIER_API_URL` needs the gateway URL for the stream; auth/notifier WS endpoints still need runtime validation against a running stack |

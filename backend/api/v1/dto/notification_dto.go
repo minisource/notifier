@@ -1,6 +1,7 @@
 package dto
 
 import (
+	"encoding/json"
 	"time"
 
 	"github.com/google/uuid"
@@ -427,6 +428,7 @@ type NotificationResponse struct {
 	RecipientPhone string                      `json:"recipientPhone,omitempty"`
 	Subject        string                      `json:"subject,omitempty"`
 	Body           string                      `json:"body"`
+	Metadata       json.RawMessage             `json:"metadata,omitempty"`
 	TemplateID     *uuid.UUID                  `json:"templateId,omitempty"`
 	TemplateKey    string                      `json:"templateKey,omitempty"`
 	Locale         string                      `json:"locale,omitempty"`

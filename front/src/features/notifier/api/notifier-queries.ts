@@ -145,6 +145,9 @@ export function useAdminNotifications(params?: ListNotificationsParams) {
   return useQuery({
     queryKey: notifierKeys.notifications.list(params),
     queryFn: () => adminNotificationsApi.list(params),
+    // Polling fallback: the list is updated live via SSE events, but a
+    // dropped/offline stream must not leave the list permanently frozen.
+    refetchInterval: 30000,
   });
 }
 

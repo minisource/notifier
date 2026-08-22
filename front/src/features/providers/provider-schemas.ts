@@ -152,6 +152,14 @@ export const PROVIDER_TYPES: Record<string, ProviderTypeDef> = {
       { key: 'privateKeyJson', input: 'textarea', secret: true },
     ],
   },
+  // Mock/dev provider: no real gateway is contacted, every send succeeds and
+  // the full message content is kept visible in provider logs. Works for any
+  // channel the backend supports (sms/email/push).
+  mock: {
+    type: 'mock',
+    channels: ['sms', 'email', 'push'],
+    fields: [],
+  },
   custom: {
     type: 'custom',
     channels: ['sms', 'email', 'push', 'webhook', 'in_app'],
@@ -161,7 +169,7 @@ export const PROVIDER_TYPES: Record<string, ProviderTypeDef> = {
 
 /** Deterministic display order for the type selector */
 const TYPE_ORDER: string[] = [
-  'kavenegar', 'twilio', 'tencent', 'huawei', 'infobip', 'msg91',
+  'mock', 'kavenegar', 'twilio', 'tencent', 'huawei', 'infobip', 'msg91',
   'netgsm', 'oson', 'smsbao', 'submail', 'smtp', 'fcm', 'custom',
 ];
 

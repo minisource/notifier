@@ -18,6 +18,7 @@ import (
 	"github.com/minisource/notifier/api/v1/handlers"
 	routers "github.com/minisource/notifier/api/v1/routes"
 	"github.com/minisource/notifier/config"
+	"github.com/minisource/notifier/internal/events"
 	"github.com/minisource/notifier/internal/repository"
 	"github.com/minisource/notifier/internal/retention"
 	"github.com/minisource/notifier/internal/service"
@@ -43,6 +44,7 @@ type AppContext struct {
 	BalanceRepo         repository.ProviderBalanceRepository
 	DeliveryControl     *service.DeliveryControlService
 	RetentionScheduler  *retention.Scheduler
+	Events              *events.Bus
 }
 
 func InitServer(ctx *AppContext) *fiber.App {
@@ -216,6 +218,15 @@ func RegisterRoutes(app *fiber.App, ctx *AppContext) {
 		ctx.DeliveryControl,
 		ctx.NotificationService.GetRepository(),
 	)
+	realtimeHandler := handlers.NewRealtimeHandler(ctx.Events, ctx.Logger)
+
+	// Wire the realtime event bus into admin mutation/health handlers so
+	// provider, template, settings, and balance changes push SSE events to
+	// dashboards.
+	providerHandler.SetEventBus(ctx.Events)
+	templateHandler.SetEventBus(ctx.Events)
+	settingsHandler.SetEventBus(ctx.Events)
+	balanceHandler.SetEventBus(ctx.Events)
 
 	// Create access-aware handlers
 	meHandler := handlers.NewMeHandler(
@@ -392,6 +403,10 @@ func RegisterRoutes(app *fiber.App, ctx *AppContext) {
 			routers.ProviderAttempts(adminAttempts, providerAttemptHandler)
 			admin.Get("/notifications/:notificationId/attempts", providerAttemptHandler.ListNotificationAttempts)
 
+			// Admin realtime events (SSE) — must be a static route, registered
+			// with the admin group. jwtMiddleware + RequireAdmin already gate it.
+			admin.Get("/events", realtimeHandler.HandleSSE)
+
 			// Admin observability routes
 			adminObservability := admin.Group("/observability")
 			routers.Observability(adminObservability, observabilityHandler)
@@ -488,6 +503,9 @@ func RegisterRoutes(app *fiber.App, ctx *AppContext) {
 			adminAttempts := admin.Group("/attempts")
 			routers.ProviderAttempts(adminAttempts, providerAttemptHandler)
 			admin.Get("/notifications/:notificationId/attempts", providerAttemptHandler.ListNotificationAttempts)
+
+			// Admin realtime events (SSE)
+			admin.Get("/events", realtimeHandler.HandleSSE)
 
 			// Admin observability routes
 			adminObservability := admin.Group("/observability")

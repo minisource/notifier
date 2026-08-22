@@ -8,6 +8,8 @@ import (
 	"io"
 	"net/http"
 	"time"
+
+	"github.com/minisource/notifier/internal/platform/ismock"
 )
 
 // PushClient interface for sending push notifications
@@ -47,11 +49,17 @@ func ParseProviderConfig(configJSON string) (*ProviderConfig, error) {
 
 // NewClientFromConfig creates a push client based on the provider configuration
 func NewClientFromConfig(config *ProviderConfig) (PushClient, error) {
+	// Mock/dev providers never talk to a real push service — they always
+	// succeed and record the would-be push.
+	if ismock.IsMock(config.Provider) {
+		return NewMockPushClient(), nil
+	}
+
 	switch config.Provider {
 	case "fcm":
 		return NewFCMClient(config)
 	default:
-		return nil, fmt.Errorf("unsupported push provider: %s", config.Provider)
+		return nil, fmt.Errorf("unsupported push provider: %s (supported: mock, fcm)", config.Provider)
 	}
 }
 

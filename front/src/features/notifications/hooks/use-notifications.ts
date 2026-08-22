@@ -14,6 +14,10 @@ export function useNotifications(params?: ListNotificationsParams) {
   return useQuery({
     queryKey: notificationsKeys.list(params as Record<string, unknown>),
     queryFn: () => listNotifications(params),
+    // Polling fallback: live updates arrive through the admin SSE stream
+    // (notification.created / notification.status_changed invalidate this
+    // key). A dropped/offline stream must not leave the list frozen, so poll.
+    refetchInterval: 30000,
   });
 }
 

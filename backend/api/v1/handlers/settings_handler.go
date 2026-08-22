@@ -9,6 +9,7 @@ import (
 	"github.com/gofiber/fiber/v2"
 	"github.com/minisource/go-common/response"
 	"github.com/minisource/notifier/api/v1/dto"
+	"github.com/minisource/notifier/internal/events"
 	"github.com/minisource/notifier/internal/models"
 	"github.com/minisource/notifier/internal/repository"
 )
@@ -16,6 +17,7 @@ import (
 // SettingsHandler handles admin notification settings endpoints
 type SettingsHandler struct {
 	settingRepo repository.SettingRepository
+	events      *events.Bus
 }
 
 // NewSettingsHandler creates a new settings handler
@@ -23,6 +25,23 @@ func NewSettingsHandler(settingRepo repository.SettingRepository) *SettingsHandl
 	return &SettingsHandler{
 		settingRepo: settingRepo,
 	}
+}
+
+// SetEventBus wires the realtime admin event bus so settings mutations are
+// pushed to connected admin dashboards. Optional.
+func (h *SettingsHandler) SetEventBus(bus *events.Bus) {
+	h.events = bus
+}
+
+// publishSettingsConfigChanged emits admin.config_changed for the settings
+// entity after notification settings are updated.
+func (h *SettingsHandler) publishSettingsConfigChanged() {
+	if h.events == nil {
+		return
+	}
+	h.events.Publish(events.TypeAdminConfig, map[string]any{
+		"entity": "settings",
+	})
 }
 
 // Setting keys for notification settings
@@ -104,6 +123,14 @@ func (h *SettingsHandler) GetNotificationSettings(c *fiber.Ctx) error {
 		if days, err := strconv.Atoi(raw); err == nil {
 			settings.RetentionDays = days
 		}
+	}
+
+	// Read content redaction mode (default: auto)
+	settings.ContentRedactMode = h.getOrCreateSetting(ctx, models.SettingKeyProviderLogsRedactMode, models.RedactModeAuto)
+	switch settings.ContentRedactMode {
+	case models.RedactModeAuto, models.RedactModeAlways, models.RedactModeNever:
+	default:
+		settings.ContentRedactMode = models.RedactModeAuto
 	}
 
 	// Read default providers
@@ -210,6 +237,24 @@ func (h *SettingsHandler) UpdateNotificationSettings(c *fiber.Ctx) error {
 		}
 	}
 
+	// Update content redaction mode (validated — unknown values are rejected)
+	if req.ContentRedactMode != nil {
+		switch *req.ContentRedactMode {
+		case models.RedactModeAuto, models.RedactModeAlways, models.RedactModeNever:
+			if err := h.settingRepo.Upsert(ctx, &models.Setting{
+				Key:         models.SettingKeyProviderLogsRedactMode,
+				Value:       *req.ContentRedactMode,
+				Category:    "notification",
+				Description: "Content redaction mode for provider logs (auto/always/never)",
+				IsActive:    true,
+			}); err != nil {
+				return response.InternalError(c, fmt.Sprintf("Failed to update content redaction mode: %v", err))
+			}
+		default:
+			return response.BadRequest(c, "INVALID_REDACT_MODE", "contentRedactMode must be one of: auto, always, never")
+		}
+	}
+
 	// Update default providers — merge into a single JSON object
 	if req.DefaultEmailProviderID != nil || req.DefaultSMSProviderID != nil ||
 		req.DefaultPushProviderID != nil || req.DefaultWebhookProviderID != nil {
@@ -252,5 +297,6 @@ func (h *SettingsHandler) UpdateNotificationSettings(c *fiber.Ctx) error {
 	}
 
 	// Return the full updated settings
+	h.publishSettingsConfigChanged()
 	return h.GetNotificationSettings(c)
 }

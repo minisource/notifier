@@ -7,6 +7,9 @@ export function useProviders() {
   return useQuery({
     queryKey: providersKeys.list(),
     queryFn: listProviders,
+    // Polling fallback: provider CRUD is pushed over the admin SSE stream;
+    // a dropped stream must not leave the list frozen.
+    refetchInterval: 30000,
   });
 }
 
@@ -22,6 +25,7 @@ export function useProviderHealth() {
   return useQuery({
     queryKey: ['providers', 'health'],
     queryFn: getProviderHealth,
+    refetchInterval: 30000,
   });
 }
 
@@ -119,6 +123,7 @@ export function useProviderBalanceHealth() {
   return useQuery({
     queryKey: ['providers', 'balance-health'],
     queryFn: listProviderBalanceHealth,
+    refetchInterval: 30000,
   });
 }
 
@@ -169,6 +174,8 @@ export function useCreditAlerts(params?: { status?: string; providerId?: string 
   return useQuery({
     queryKey: ['providers', 'credit-alerts', params?.status ?? 'all', params?.providerId ?? 'all'],
     queryFn: () => listCreditAlerts(params),
+    // Polling fallback: balance/credit events invalidate this key over SSE.
+    refetchInterval: 30000,
   });
 }
 

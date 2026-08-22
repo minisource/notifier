@@ -13,7 +13,11 @@ import (
 	"github.com/minisource/go-sdk/auth"
 	"github.com/minisource/notifier/config"
 	"github.com/minisource/notifier/internal/attemptlog"
+	"github.com/minisource/notifier/internal/events"
 	"github.com/minisource/notifier/internal/models"
+	"github.com/minisource/notifier/internal/platform/email"
+	"github.com/minisource/notifier/internal/platform/ismock"
+	"github.com/minisource/notifier/internal/platform/sms"
 	"github.com/minisource/notifier/internal/repository"
 	"github.com/minisource/notifier/internal/websocket"
 	"github.com/minisource/notifier/internal/worker"
@@ -36,6 +40,7 @@ type NotificationService struct {
 	preferenceFilter *PreferenceFilter
 	AuthClient       *auth.Client
 	deliveryControl  *DeliveryControlService
+	events           *events.Bus
 }
 
 // NewNotificationServiceWithDeliveryControl creates the service wiring the
@@ -110,6 +115,38 @@ func newNotificationService(
 	}
 }
 
+// SetEventBus wires the realtime admin event bus so notification lifecycle
+// events are pushed to connected admin dashboards. Optional — nil is safe.
+func (s *NotificationService) SetEventBus(bus *events.Bus) {
+	s.events = bus
+}
+
+// publishNotificationCreated emits a sanitized notification.created event.
+// Only IDs and safe metadata — never body, recipient, or provider secrets.
+func (s *NotificationService) publishNotificationCreated(n *models.Notification) {
+	if s.events == nil {
+		return
+	}
+	s.events.Publish(events.TypeNotificationCreated, map[string]any{
+		"id":       n.ID,
+		"tenantId": n.TenantID,
+		"channel":  n.Type,
+		"status":   n.Status,
+		"priority": n.Priority,
+	})
+}
+
+// publishNotificationStatus emits a sanitized notification.status_changed event.
+func (s *NotificationService) publishNotificationStatus(id uuid.UUID, status models.NotificationStatus) {
+	if s.events == nil {
+		return
+	}
+	s.events.Publish(events.TypeNotificationStatus, map[string]any{
+		"id":     id,
+		"status": status,
+	})
+}
+
 // IsDeliveryPaused reports whether the global outbound delivery pause is
 // active. Used by handler adapters as the FINAL gate immediately before a
 // provider call.
@@ -118,6 +155,43 @@ func (s *NotificationService) IsDeliveryPaused(ctx context.Context) bool {
 		return false
 	}
 	return s.deliveryControl.IsPaused(ctx)
+}
+
+// HasActiveProvider reports whether at least one usable (enabled, non-disabled)
+// provider is configured for the given channel, either from the providers table
+// or from the legacy settings-based config. Callers (gRPC SendSMS/SendEmail)
+// use this to fail fast with a clear "service unavailable" error instead of
+// silently enqueuing a notification that can never be delivered.
+func (s *NotificationService) HasActiveProvider(ctx context.Context, channel string, tenantID *uuid.UUID) bool {
+	// 1. Providers table — any enabled + non-disabled provider for the channel
+	providers, err := s.providerRepo.List(ctx, channel, tenantID)
+	if err == nil {
+		for _, p := range providers {
+			if p.IsEnabled && p.Status != models.ProviderStatusDisabled {
+				return true
+			}
+		}
+	}
+
+	// 2. Legacy settings-based config (sms.providers / email.providers)
+	switch channel {
+	case "sms":
+		setting, err := s.settingRepo.GetByKey(ctx, models.SettingKeySMSProviders)
+		if err != nil {
+			return false
+		}
+		cfg, err := sms.ParseProviderConfig(setting.Value)
+		return err == nil && cfg != nil && cfg.Provider != ""
+	case "email":
+		setting, err := s.settingRepo.GetByKey(ctx, models.SettingKeyEmailProviders)
+		if err != nil {
+			return false
+		}
+		cfg, err := email.ParseProviderConfig(setting.Value)
+		return err == nil && cfg != nil && cfg.Provider != ""
+	default:
+		return false
+	}
 }
 
 // HoldForPause freezes one delivery (status=held) preserving its retry budget.
@@ -221,6 +295,8 @@ func (s *NotificationService) CreateNotification(ctx context.Context, notificati
 		"isDigest":       isDigest,
 	})
 
+	s.publishNotificationCreated(notification)
+
 	// For digest-only notifications, skip enqueue — they accumulate for batch delivery
 	if isDigest {
 		s.logger.Debug(logging.General, logging.Insert, "Notification queued for digest, skipping immediate enqueue", map[logging.ExtraKey]interface{}{
@@ -295,10 +371,13 @@ func (s *NotificationService) CreateNotificationSync(ctx context.Context, notifi
 		return err
 	}
 
+	s.publishNotificationCreated(notification)
+
 	// Send synchronously using worker's direct send capability
 	// The worker has access to all handlers and can send immediately
 	notification.Status = models.NotificationStatusSending
 	s.notifRepo.UpdateStatus(ctx, notification.ID, models.NotificationStatusSending)
+	s.publishNotificationStatus(notification.ID, models.NotificationStatusSending)
 
 	sendErr := s.worker.SendNotificationSync(ctx, notification)
 
@@ -315,6 +394,7 @@ func (s *NotificationService) CreateNotificationSync(ctx context.Context, notifi
 		notification.Status = models.NotificationStatusFailed
 		notification.ErrorMessage = sendErr.Error()
 		s.notifRepo.UpdateStatus(ctx, notification.ID, models.NotificationStatusFailed)
+		s.publishNotificationStatus(notification.ID, models.NotificationStatusFailed)
 		return fmt.Errorf("failed to send %s: %w", notification.Type, sendErr)
 	}
 
@@ -323,6 +403,7 @@ func (s *NotificationService) CreateNotificationSync(ctx context.Context, notifi
 	})
 	notification.Status = models.NotificationStatusSent
 	s.notifRepo.UpdateStatus(ctx, notification.ID, models.NotificationStatusSent)
+	s.publishNotificationStatus(notification.ID, models.NotificationStatusSent)
 	return nil
 }
 
@@ -387,13 +468,34 @@ func (s *NotificationService) MarkAllAsRead(ctx context.Context, userID uuid.UUI
 
 // GetUserNotifications retrieves notifications for a user
 func (s *NotificationService) GetUserNotifications(ctx context.Context, userID uuid.UUID, limit, offset int) ([]*models.Notification, int64, error) {
+	return s.GetUserNotificationsInTenant(ctx, userID, uuid.Nil, limit, offset)
+}
+
+// GetUserNotificationsInTenant retrieves paginated notifications for a user,
+// optionally scoped to a tenant. Pass uuid.Nil as tenantID to skip filtering.
+func (s *NotificationService) GetUserNotificationsInTenant(ctx context.Context, userID, tenantID uuid.UUID, limit, offset int) ([]*models.Notification, int64, error) {
 	s.logger.Debug(logging.General, logging.Select, "Getting user notifications", map[logging.ExtraKey]interface{}{
-		"userId": userID,
-		"limit":  limit,
-		"offset": offset,
+		"userId":   userID,
+		"tenantId": tenantID,
+		"limit":    limit,
+		"offset":   offset,
 	})
 
-	return s.notifRepo.GetByUserID(ctx, userID, limit, offset)
+	return s.notifRepo.GetByUserIDInTenant(ctx, userID, tenantID, limit, offset)
+}
+
+// GetUserNotificationsFiltered retrieves paginated notifications for a user
+// with optional tenant scope, read-status, type and text-search filters.
+// readOnly: nil = all, true = unread only, false = read only.
+func (s *NotificationService) GetUserNotificationsFiltered(ctx context.Context, userID, tenantID uuid.UUID, readOnly *bool, typeFilter, search string, limit, offset int) ([]*models.Notification, int64, error) {
+	s.logger.Debug(logging.General, logging.Select, "Getting user notifications (filtered)", map[logging.ExtraKey]interface{}{
+		"userId":   userID,
+		"tenantId": tenantID,
+		"limit":    limit,
+		"offset":   offset,
+	})
+
+	return s.notifRepo.GetByUserIDFiltered(ctx, userID, tenantID, readOnly, typeFilter, search, limit, offset)
 }
 
 // GetUnreadNotifications retrieves unread notifications for a user
@@ -482,6 +584,7 @@ func (s *NotificationService) RetryNotification(ctx context.Context, notificatio
 	}
 
 	s.logManualRetry(ctx, notificationID)
+	s.publishNotificationStatus(notificationID, models.NotificationStatusPending)
 	return nil
 }
 
@@ -516,6 +619,7 @@ func (s *NotificationService) BulkRetryNotifications(ctx context.Context, ids []
 
 	for _, id := range retryable {
 		s.logManualRetry(ctx, id)
+		s.publishNotificationStatus(id, models.NotificationStatusPending)
 	}
 	return retried, nil
 }
@@ -541,6 +645,7 @@ func (s *NotificationService) RetryAllFailedNotifications(ctx context.Context) (
 	}
 	for _, id := range ids {
 		s.logManualRetry(ctx, id)
+		s.publishNotificationStatus(id, models.NotificationStatusPending)
 	}
 	return retried, nil
 }
@@ -567,7 +672,11 @@ func (s *NotificationService) CancelNotification(ctx context.Context, notificati
 	notif.CancelledAt = &now
 	notif.UpdatedAt = now
 
-	return s.notifRepo.Update(ctx, notif)
+	if err := s.notifRepo.Update(ctx, notif); err != nil {
+		return err
+	}
+	s.publishNotificationStatus(notificationID, models.NotificationStatusCancelled)
+	return nil
 }
 
 // MarkAsSeen marks a notification as seen
@@ -627,6 +736,41 @@ func (s *NotificationService) GetByIDempotencyKey(ctx context.Context, key strin
 // GetRepository returns the underlying notification repository for direct access
 func (s *NotificationService) GetRepository() repository.NotificationRepository {
 	return s.notifRepo
+}
+
+// ContentRedactMode returns the configured content-redaction mode for provider
+// attempt logs ("auto" | "always" | "never"). Defaults to "auto". Unknown
+// stored values fall back to the default; read failures never block sends.
+func (s *NotificationService) ContentRedactMode(ctx context.Context) string {
+	if s.settingRepo == nil {
+		return models.RedactModeAuto
+	}
+	setting, err := s.settingRepo.GetByKey(ctx, models.SettingKeyProviderLogsRedactMode)
+	if err != nil || setting == nil || setting.Value == "" {
+		return models.RedactModeAuto
+	}
+	switch setting.Value {
+	case models.RedactModeAuto, models.RedactModeAlways, models.RedactModeNever:
+		return setting.Value
+	default:
+		return models.RedactModeAuto
+	}
+}
+
+// ShouldRedactContent reports whether sensitive content (OTP codes, tokens,
+// message params, recipients) must be redacted for a given provider.
+//   - always → redact everything
+//   - never  → keep everything visible
+//   - auto (default) → redact real providers, keep mock providers visible
+func (s *NotificationService) ShouldRedactContent(ctx context.Context, provider string) bool {
+	switch s.ContentRedactMode(ctx) {
+	case models.RedactModeAlways:
+		return true
+	case models.RedactModeNever:
+		return false
+	default:
+		return !ismock.IsMock(provider)
+	}
 }
 
 // GetConfig returns the service configuration

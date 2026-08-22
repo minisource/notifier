@@ -136,6 +136,7 @@
     "max_retries": "حداکثر تلاش",
     "delivery_attempts": "تلاش‌های تحویل",
     "timeline": {
+      "title": "زمان‌بندی / تایم‌لاین",
       "created": "ایجاد شده",
       "queued": "در صف انتظار",
       "scheduled": "زمان‌بندی شده",
@@ -288,7 +289,21 @@
     "fallback_sequence": "جانشین",
     "provider": "ارائه‌دهنده",
     "channel": "کانال",
-    "status": "وضعیت",
+    "status": {
+      "queued": "در صف",
+      "preparing": "در حال آماده‌سازی",
+      "sending": "در حال ارسال",
+      "accepted": "پذیرفته‌شده",
+      "pending": "در انتظار",
+      "delivered": "تحویل‌شده",
+      "failed": "ناموفق",
+      "rejected": "ردشده",
+      "timed_out": "وقفه زمانی",
+      "cancelled": "لغوشده",
+      "bounced": "برگشت‌خورده",
+      "complained": "شکایت‌شده",
+      "unknown": "نامشخص"
+    },
     "provider_status": "وضعیت ارائه‌دهنده",
     "provider_message_id": "شناسه پیام ارائه‌دهنده",
     "recipient": "گیرنده",
@@ -316,21 +331,6 @@
       "all_channels": "همه کانال‌ها",
       "date_from": "از",
       "date_to": "تا"
-    },
-    "status": {
-      "queued": "در صف",
-      "preparing": "در حال آماده‌سازی",
-      "sending": "در حال ارسال",
-      "accepted": "پذیرفته‌شده",
-      "pending": "در انتظار",
-      "delivered": "تحویل‌شده",
-      "failed": "ناموفق",
-      "rejected": "ردشده",
-      "timed_out": "وقفه زمانی",
-      "cancelled": "لغوشده",
-      "bounced": "برگشت‌خورده",
-      "complained": "شکایت‌شده",
-      "unknown": "نامشخص"
     },
     "error_kinds": {
       "configuration": "پیکربندی",
@@ -459,6 +459,12 @@
     "dry_run_warning": "حالت آزمایشی فعال است. پیام واقعی ارسال نخواهد شد.",
     "no_providers": "ارائه‌دهنده‌ای پیکربندی نشده",
     "create": "ایجاد ارائه‌دهنده",
+    "add_mock": "افزودن ماک",
+    "add_mock_label": "ایجاد ارائه‌دهنده ماک",
+    "mock_sms": "ماک اس‌ام‌اس",
+    "mock_email": "ماک ایمیل",
+    "mock_push": "ماک پوش",
+    "mock_created": "ارائه‌دهنده ماک ساخته شد",
     "new_title": "ایجاد ارائه‌دهنده جدید",
     "edit_title": "ویرایش ارائه‌دهنده",
     "status": "وضعیت",
@@ -483,6 +489,7 @@
       "submail": "ساب‌میل",
       "smtp": "SMTP",
       "fcm": "فایربیس FCM",
+      "mock": "ماک (توسعه)",
       "custom": "سفارشی"
     },
     "fields": {
@@ -706,7 +713,14 @@
     "save_retention": "ذخیره نگهداری",
     "loading_channels": "در حال بارگذاری پیکربندی کانال‌ها...",
     "loading_quiet_hours": "در حال بارگذاری ساعات سکوت...",
-    "failed_load": "بارگذاری تنظیمات از سرور ناموفق بود. برخی امکانات ممکن است محدود باشند."
+    "failed_load": "بارگذاری تنظیمات از سرور ناموفق بود. برخی امکانات ممکن است محدود باشند.",
+    "content_redaction": "محرمانه‌سازی محتوا",
+    "redact_mode": "حالت محرمانه‌سازی",
+    "redact_mode_auto": "خودکار — ارائه‌دهنده‌های واقعی محرمانه شوند، ماک‌ها کامل نمایش داده شوند",
+    "redact_mode_always": "همیشه محرمانه (حتی ماک‌ها)",
+    "redact_mode_never": "هرگز محرمانه نکن (همه چیز نمایش داده شود)",
+    "content_redaction_desc": "مشخص می‌کند که کدهای OTP، توکن‌ها، پارامترهای پیام و گیرندگان در لاگ ارائه‌دهنده ذخیره و نمایش داده شوند یا خیر. حالت خودکار: ماک‌ها کامل نمایش داده می‌شوند، ارائه‌دهنده‌های واقعی محرمانه می‌شوند.",
+    "save_content_redaction": "ذخیره حالت محرمانه‌سازی"
   },
   "forms": {
     "required": "الزامی",
@@ -756,6 +770,17 @@
     "in_app": "درون برنامه",
     "webhook": "Webhook"
   },
+  "realtime": {
+    "status": {
+      "idle": "اتصال بلادرنگ غیرفعال است",
+      "connecting": "در حال اتصال...",
+      "connected": "متصل — به‌روزرسانی زنده فعال است",
+      "reconnecting": "قطع شد — در حال تلاش مجدد...",
+      "offline": "آفلاین — داده‌ها از طریق Polling به‌روزرسانی می‌شوند",
+      "live": "زنده",
+      "sync": "همگام‌سازی"
+    }
+  },
   "notifier": {
     "notificationCenter": {
       "title": "اعلان‌ها",
@@ -776,7 +801,16 @@
       "websocket": "WebSocket",
       "sse": "SSE",
       "disabled": "غیرفعال",
-      "pollInterval": "فاصله Polling"
+      "pollInterval": "فاصله Polling",
+      "status": {
+        "idle": "اتصال بلادرنگ غیرفعال است",
+        "connecting": "در حال اتصال...",
+        "connected": "متصل — به‌روزرسانی زنده فعال است",
+        "reconnecting": "قطع شد — در حال تلاش مجدد...",
+        "offline": "آفلاین — داده‌ها از طریق Polling به‌روزرسانی می‌شوند",
+        "live": "زنده",
+        "sync": "همگام‌سازی"
+      }
     },
     "autoRefresh": {
       "auto": "خودکار",

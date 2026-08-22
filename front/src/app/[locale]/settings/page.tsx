@@ -9,11 +9,12 @@ import { Badge } from '@minisource/ui';
 import { useTheme } from 'next-themes';
 import { Input } from '@minisource/ui';
 import { Label } from '@minisource/ui';
-import { Sun, Moon, Monitor, Globe, User, Smartphone, Settings2, RefreshCw, Loader2, Save, Zap, Gauge } from 'lucide-react';
+import { Sun, Moon, Monitor, Globe, User, Smartphone, Settings2, RefreshCw, Loader2, Save, Zap, Gauge, ShieldAlert, EyeOff, Eye } from 'lucide-react';
 import { authAdapter } from '@/shared/auth/auth-adapter';
 import { useNotificationSettings, useUpdateNotificationSettings } from '@/features/settings/hooks/use-settings';
 import { LoadingState } from '@minisource/ui';
 import { ErrorState } from '@minisource/ui';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@minisource/ui';
 
 export default function SettingsPage() {
   const t = useTranslations();
@@ -30,6 +31,7 @@ export default function SettingsPage() {
   const [quietStart, setQuietStart] = useState('22:00');
   const [quietEnd, setQuietEnd] = useState('08:00');
   const [quietTz, setQuietTz] = useState('UTC');
+  const [redactMode, setRedactMode] = useState<'auto' | 'always' | 'never'>('auto');
 
   useEffect(() => {
     if (settings) {
@@ -41,6 +43,7 @@ export default function SettingsPage() {
       setQuietStart(settings.quietHours?.start ?? '22:00');
       setQuietEnd(settings.quietHours?.end ?? '08:00');
       setQuietTz(settings.quietHours?.timezone ?? 'UTC');
+      setRedactMode(settings.contentRedactMode || 'auto');
     }
   }, [settings]);
 
@@ -76,6 +79,10 @@ export default function SettingsPage() {
         end: quietEnd,
       },
     });
+  };
+
+  const handleSaveRedactMode = () => {
+    updateMutation.mutate({ contentRedactMode: redactMode });
   };
 
   return (
@@ -455,6 +462,66 @@ export default function SettingsPage() {
                   </Button>
                 </div>
               </>
+            )}
+          </CardContent>
+        </Card>
+
+        {/* Notification Settings — Content Redaction */}
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <ShieldAlert className="h-4 w-4" />
+              {t('settings.content_redaction') || 'Content Redaction'}
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            {settings ? (
+              <>
+                <div className="rounded-lg border p-3 space-y-2">
+                  <Label className="text-xs text-muted-foreground">
+                    {t('settings.redact_mode') || 'Redaction mode'}
+                  </Label>
+                  <Select value={redactMode} onValueChange={(v) => setRedactMode(v as 'auto' | 'always' | 'never')}>
+                    <SelectTrigger className="w-full">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="auto">
+                        {t('settings.redact_mode_auto') || 'Auto — redact real providers, show mock providers fully'}
+                      </SelectItem>
+                      <SelectItem value="always">
+                        {t('settings.redact_mode_always') || 'Always redact (even mock providers)'}
+                      </SelectItem>
+                      <SelectItem value="never">
+                        {t('settings.redact_mode_never') || 'Never redact (show everything)'}
+                      </SelectItem>
+                    </SelectContent>
+                  </Select>
+                  <div className="flex items-start gap-1.5 pt-1">
+                    {redactMode === 'auto' ? (
+                      <Eye className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                    ) : redactMode === 'always' ? (
+                      <EyeOff className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                    ) : (
+                      <Eye className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                    )}
+                    <p className="text-xs text-muted-foreground">
+                      {t('settings.content_redaction_desc') ||
+                        'Controls whether OTP codes, tokens, message params and recipients are stored and shown in provider logs. Auto keeps mock providers fully visible while redacting real providers.'}
+                    </p>
+                  </div>
+                  <Button size="sm" className="mt-2 w-full" onClick={handleSaveRedactMode} disabled={updateMutation.isPending}>
+                    {updateMutation.isPending ? (
+                      <Loader2 className="h-4 w-4 mr-1 animate-spin" />
+                    ) : (
+                      <Save className="h-4 w-4 mr-1" />
+                    )}
+                    {t('settings.save_content_redaction') || 'Save Redaction Mode'}
+                  </Button>
+                </div>
+              </>
+            ) : (
+              <p className="text-sm text-muted-foreground">{t('settings.loading_channels')}</p>
             )}
           </CardContent>
         </Card>

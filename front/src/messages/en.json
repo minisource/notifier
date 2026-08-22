@@ -136,6 +136,7 @@
     "max_retries": "Max Retries",
     "delivery_attempts": "Delivery Attempts",
     "timeline": {
+      "title": "Timeline",
       "created": "Created",
       "queued": "Queued",
       "scheduled": "Scheduled",
@@ -301,7 +302,21 @@
     "fallback_sequence": "Fallback",
     "provider": "Provider",
     "channel": "Channel",
-    "status": "Status",
+    "status": {
+      "queued": "Queued",
+      "preparing": "Preparing",
+      "sending": "Sending",
+      "accepted": "Accepted",
+      "pending": "Pending",
+      "delivered": "Delivered",
+      "failed": "Failed",
+      "rejected": "Rejected",
+      "timed_out": "Timed Out",
+      "cancelled": "Cancelled",
+      "bounced": "Bounced",
+      "complained": "Complained",
+      "unknown": "Unknown"
+    },
     "provider_status": "Provider Status",
     "provider_message_id": "Provider Message ID",
     "recipient": "Recipient",
@@ -329,21 +344,6 @@
       "all_channels": "All channels",
       "date_from": "From",
       "date_to": "To"
-    },
-    "status": {
-      "queued": "Queued",
-      "preparing": "Preparing",
-      "sending": "Sending",
-      "accepted": "Accepted",
-      "pending": "Pending",
-      "delivered": "Delivered",
-      "failed": "Failed",
-      "rejected": "Rejected",
-      "timed_out": "Timed Out",
-      "cancelled": "Cancelled",
-      "bounced": "Bounced",
-      "complained": "Complained",
-      "unknown": "Unknown"
     },
     "error_kinds": {
       "configuration": "Configuration",
@@ -459,6 +459,12 @@
     "dry_run_warning": "Dry-run mode enabled. No real message will be sent.",
     "no_providers": "No providers configured",
     "create": "Create Provider",
+    "add_mock": "Add Mock",
+    "add_mock_label": "Create mock provider",
+    "mock_sms": "Mock SMS",
+    "mock_email": "Mock Email",
+    "mock_push": "Mock Push",
+    "mock_created": "Mock provider created",
     "new_title": "Create Provider",
     "edit_title": "Edit Provider",
     "status": "Status",
@@ -483,6 +489,7 @@
       "submail": "Submail",
       "smtp": "SMTP",
       "fcm": "Firebase FCM",
+      "mock": "Mock (Development)",
       "custom": "Custom"
     },
     "fields": {
@@ -706,7 +713,14 @@
     "save_retention": "Save Retention",
     "loading_channels": "Loading channel configuration...",
     "loading_quiet_hours": "Loading quiet hours configuration...",
-    "failed_load": "Failed to load settings from the server. Some features may be limited."
+    "failed_load": "Failed to load settings from the server. Some features may be limited.",
+    "content_redaction": "Content Redaction",
+    "redact_mode": "Redaction mode",
+    "redact_mode_auto": "Auto — redact real providers, show mock providers fully",
+    "redact_mode_always": "Always redact (even mock providers)",
+    "redact_mode_never": "Never redact (show everything)",
+    "content_redaction_desc": "Controls whether OTP codes, tokens, message params and recipients are stored and shown in provider logs. Auto keeps mock providers fully visible while redacting real providers.",
+    "save_content_redaction": "Save Redaction Mode"
   },
   "forms": {
     "required": "Required",
@@ -756,6 +770,17 @@
     "in_app": "In-App",
     "webhook": "Webhook"
   },
+  "realtime": {
+    "status": {
+      "idle": "Realtime connection is disabled",
+      "connecting": "Connecting...",
+      "connected": "Connected — live updates active",
+      "reconnecting": "Disconnected — reconnecting...",
+      "offline": "Offline — data refreshes via polling",
+      "live": "Live",
+      "sync": "Sync"
+    }
+  },
   "notifier": {
     "notificationCenter": {
       "title": "Notifications",
@@ -776,7 +801,16 @@
       "websocket": "WebSocket",
       "sse": "SSE",
       "disabled": "Disabled",
-      "pollInterval": "Poll interval"
+      "pollInterval": "Poll interval",
+      "status": {
+        "idle": "Realtime connection is disabled",
+        "connecting": "Connecting...",
+        "connected": "Connected — live updates active",
+        "reconnecting": "Disconnected — reconnecting...",
+        "offline": "Offline — data refreshes via polling",
+        "live": "Live",
+        "sync": "Sync"
+      }
     },
     "autoRefresh": {
       "auto": "Auto",

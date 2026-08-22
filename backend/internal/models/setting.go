@@ -46,4 +46,16 @@ const (
 	SettingKeyWorkerPoolSize       = "worker.pool_size"
 	SettingKeyWorkerQueueSize      = "worker.queue_size"
 
+	// SettingKeyProviderLogsRedactMode controls content redaction of provider
+	// attempt logs and sensitive values (OTP codes, tokens, message params).
+	// Values: auto (default — redact real providers, keep mock providers fully
+	// visible), always (redact everything), never (keep everything).
+	SettingKeyProviderLogsRedactMode = "provider_logs.redact_mode"
+)
+
+// Content redaction modes for SettingKeyProviderLogsRedactMode.
+const (
+	RedactModeAuto   = "auto"
+	RedactModeAlways = "always"
+	RedactModeNever  = "never"
 )

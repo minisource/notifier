@@ -6,16 +6,35 @@ import (
 	"github.com/minisource/go-common/i18n"
 	"github.com/minisource/go-common/response"
 	"github.com/minisource/notifier/api/v1/dto"
+	"github.com/minisource/notifier/internal/events"
 	"github.com/minisource/notifier/internal/models"
 	"github.com/minisource/notifier/internal/service"
 )
 
 type TemplateHandler struct {
 	templateService *service.TemplateService
+	events          *events.Bus
 }
 
 func NewTemplateHandler(templateService *service.TemplateService) *TemplateHandler {
 	return &TemplateHandler{templateService: templateService}
+}
+
+// SetEventBus wires the realtime admin event bus so template mutations are
+// pushed to connected admin dashboards. Optional.
+func (h *TemplateHandler) SetEventBus(bus *events.Bus) {
+	h.events = bus
+}
+
+// publishTemplateConfigChanged emits admin.config_changed for the template
+// entity after any template mutation.
+func (h *TemplateHandler) publishTemplateConfigChanged() {
+	if h.events == nil {
+		return
+	}
+	h.events.Publish(events.TypeAdminConfig, map[string]any{
+		"entity": "template",
+	})
 }
 
 // CreateTemplate godoc
@@ -78,6 +97,7 @@ func (h *TemplateHandler) CreateTemplate(c *fiber.Ctx) error {
 		return response.InternalError(c, err.Error())
 	}
 
+	h.publishTemplateConfigChanged()
 	return response.Created(c, result)
 }
 
@@ -230,6 +250,7 @@ func (h *TemplateHandler) UpdateTemplate(c *fiber.Ctx) error {
 		return response.InternalError(c, err.Error())
 	}
 
+	h.publishTemplateConfigChanged()
 	return response.OK(c, result)
 }
 
@@ -254,6 +275,7 @@ func (h *TemplateHandler) DeleteTemplate(c *fiber.Ctx) error {
 		return response.InternalError(c, err.Error())
 	}
 
+	h.publishTemplateConfigChanged()
 	return response.OK(c, fiber.Map{"message": "Template deleted successfully"})
 }
 
@@ -392,5 +414,6 @@ func (h *TemplateHandler) UpdateTemplateStatus(c *fiber.Ctx) error {
 		return response.InternalError(c, err.Error())
 	}
 
+	h.publishTemplateConfigChanged()
 	return response.OK(c, updated)
 }

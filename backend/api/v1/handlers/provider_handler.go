@@ -12,6 +12,7 @@ import (
 	"github.com/minisource/go-common/logging"
 	"github.com/minisource/go-common/response"
 	"github.com/minisource/notifier/api/v1/dto"
+	"github.com/minisource/notifier/internal/events"
 	"github.com/minisource/notifier/internal/models"
 	"github.com/minisource/notifier/internal/provider"
 	"github.com/minisource/notifier/internal/repository"
@@ -25,6 +26,7 @@ type ProviderHandler struct {
 	notifRepo       repository.NotificationRepository
 	logger          logging.Logger
 	deliveryControl *service.DeliveryControlService
+	events          *events.Bus
 }
 
 // NewProviderHandler creates a new provider handler. deliveryControl wires the
@@ -42,6 +44,32 @@ func NewProviderHandler(
 		logger:          logger,
 		deliveryControl: deliveryControl,
 	}
+}
+
+// SetEventBus wires the realtime admin event bus so provider mutations and
+// health-check outcomes are pushed to connected admin dashboards. Optional.
+func (h *ProviderHandler) SetEventBus(bus *events.Bus) {
+	h.events = bus
+}
+
+// publishProviderConfigChanged emits admin.config_changed for the provider
+// entity after any provider mutation (create/update/delete/toggle/default).
+func (h *ProviderHandler) publishProviderConfigChanged() {
+	if h.events == nil {
+		return
+	}
+	h.events.Publish(events.TypeAdminConfig, map[string]any{
+		"entity": "provider",
+	})
+}
+
+// publishProviderHealthChanged emits provider.health_changed after a REAL
+// provider health check / test send completes.
+func (h *ProviderHandler) publishProviderHealthChanged() {
+	if h.events == nil {
+		return
+	}
+	h.events.Publish(events.TypeProviderHealth, map[string]any{})
 }
 
 // providerStatsMap loads per-provider delivery stats keyed by provider name/type
@@ -346,6 +374,7 @@ func (h *ProviderHandler) CreateProvider(c *fiber.Ctx) error {
 
 	resp := mapProviderToResponse(provider)
 	applyProviderStats(resp, provider, h.providerStatsMap(c.Context()))
+	h.publishProviderConfigChanged()
 	return response.Created(c, resp)
 }
 
@@ -496,6 +525,7 @@ func (h *ProviderHandler) UpdateProvider(c *fiber.Ctx) error {
 
 	resp := mapProviderToResponse(existing)
 	applyProviderStats(resp, existing, h.providerStatsMap(c.Context()))
+	h.publishProviderConfigChanged()
 	return response.OK(c, resp)
 }
 
@@ -539,6 +569,7 @@ func (h *ProviderHandler) DeleteProvider(c *fiber.Ctx) error {
 		return response.InternalError(c, "Failed to delete provider: "+err.Error())
 	}
 
+	h.publishProviderConfigChanged()
 	return response.OK(c, &dto.ActionResponse{
 		Message: "Provider deleted",
 		ID:      providerID,
@@ -610,6 +641,7 @@ func (h *ProviderHandler) SetDefaultProvider(c *fiber.Ctx) error {
 
 	resp := mapProviderToResponse(existing)
 	applyProviderStats(resp, existing, h.providerStatsMap(c.Context()))
+	h.publishProviderConfigChanged()
 	return response.OK(c, resp)
 }
 
@@ -676,6 +708,7 @@ func (h *ProviderHandler) ToggleProviderStatus(c *fiber.Ctx) error {
 
 	resp := mapProviderToResponse(existing)
 	applyProviderStats(resp, existing, h.providerStatsMap(c.Context()))
+	h.publishProviderConfigChanged()
 	return response.OK(c, resp)
 }
 
@@ -840,7 +873,9 @@ func (h *ProviderHandler) GetProviderHealth(c *fiber.Ctx) error {
 // @Failure 500 {object} dto.ErrorResponse
 // @Router /admin/providers/health-check [post]
 func (h *ProviderHandler) HealthCheckAllProviders(c *fiber.Ctx) error {
-	return response.OK(c, h.checkAllProviders(c))
+	resp := h.checkAllProviders(c)
+	h.publishProviderHealthChanged()
+	return response.OK(c, resp)
 }
 
 // ============================================
@@ -913,6 +948,7 @@ func (h *ProviderHandler) TestProvider(c *fiber.Ctx) error {
 
 		msgID, latency, sendErr := provider.SendTestMessage(testCtx, prov, req.Recipient, req.Subject, req.Body)
 		if sendErr != nil {
+			h.publishProviderHealthChanged()
 			return response.OK(c, &dto.ProviderTestResponse{
 				ProviderID: providerIDStr,
 				Channel:    channel,
@@ -925,6 +961,7 @@ func (h *ProviderHandler) TestProvider(c *fiber.Ctx) error {
 			})
 		}
 
+		h.publishProviderHealthChanged()
 		return response.OK(c, &dto.ProviderTestResponse{
 			ProviderID:                providerIDStr,
 			Channel:                   channel,
@@ -944,6 +981,8 @@ func (h *ProviderHandler) TestProvider(c *fiber.Ctx) error {
 	defer cancel()
 
 	res := provider.CheckProvider(checkCtx, prov)
+
+	h.publishProviderHealthChanged()
 
 	if res.Status == "healthy" {
 		return response.OK(c, &dto.ProviderTestResponse{

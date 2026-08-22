@@ -3,7 +3,7 @@
 import { useTranslations } from 'next-intl';
 import { useParams } from 'next/navigation';
 import { Badge } from '@minisource/ui';
-import { maskEmail, maskPhone, shortId } from '@/lib/utils/format';
+import { maskEmail, maskPhone, shortId, isMockProvider } from '@/lib/utils/format';
 import { formatDateTime } from '@/lib/utils/date';
 import {
   User, Mail, Phone, Hash, Globe, Clock, Send, CheckCheck,
@@ -63,14 +63,14 @@ export function NotificationDetailRow({ notification }: NotificationDetailRowPro
               <div className="flex items-center gap-2">
                 <Mail className="h-3.5 w-3.5 text-muted-foreground" />
                 <span className="text-muted-foreground text-xs">{t('channels.email')}: </span>
-                <span className="font-mono text-xs">{maskEmail(notification.recipientEmail)}</span>
+                <span className="font-mono text-xs">{isMockProvider(notification.provider) ? notification.recipientEmail : maskEmail(notification.recipientEmail)}</span>
               </div>
             )}
             {notification.recipientPhone && (
               <div className="flex items-center gap-2">
                 <Phone className="h-3.5 w-3.5 text-muted-foreground" />
                 <span className="text-muted-foreground text-xs">{t('channels.sms')}: </span>
-                <span className="font-mono text-xs">{maskPhone(notification.recipientPhone)}</span>
+                <span className="font-mono text-xs">{isMockProvider(notification.provider) ? notification.recipientPhone : maskPhone(notification.recipientPhone)}</span>
               </div>
             )}
             {notification.recipientId && (
@@ -121,7 +121,7 @@ export function NotificationDetailRow({ notification }: NotificationDetailRowPro
         {/* زمان‌ها و وضعیت */}
         <div className="space-y-2">
           <h4 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-            {t('notifications.timeline')}
+            {t('notifications.timeline.title')}
           </h4>
           <div className="space-y-1.5 text-sm">
             <div className="flex items-center gap-2">

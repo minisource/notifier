@@ -9,6 +9,8 @@ import (
 	"net/smtp"
 	"strings"
 	"time"
+
+	"github.com/minisource/notifier/internal/platform/ismock"
 )
 
 // EmailClient interface for sending emails
@@ -50,11 +52,17 @@ func ParseProviderConfig(configJSON string) (*ProviderConfig, error) {
 
 // NewClientFromConfig creates an email client based on the provider configuration
 func NewClientFromConfig(config *ProviderConfig) (EmailClient, error) {
+	// Mock/dev providers never talk to a real mail server — they always
+	// succeed and record the would-be email.
+	if ismock.IsMock(config.Provider) {
+		return NewMockEmailClient(), nil
+	}
+
 	switch config.Provider {
 	case "smtp":
 		return NewSMTPClient(config)
 	default:
-		return nil, fmt.Errorf("unsupported email provider: %s", config.Provider)
+		return nil, fmt.Errorf("unsupported email provider: %s (supported: mock, smtp)", config.Provider)
 	}
 }
 

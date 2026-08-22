@@ -94,6 +94,7 @@ func main() {
 		BalanceRepo:         repos.ProviderBalance,
 		DeliveryControl:     services.DeliveryControl,
 		RetentionScheduler:  services.RetentionScheduler,
+		Events:              services.Events,
 	}
 
 	// Initialize HTTP server (routes + middleware, no listen yet)
@@ -127,6 +128,9 @@ func main() {
 			"error": err.Error(),
 		})
 	}
+
+	// Terminate SSE subscribers so their stream goroutines exit promptly.
+	services.Events.Close()
 
 	logger.Info(logging.General, logging.Startup, "Server exited properly", nil)
 }

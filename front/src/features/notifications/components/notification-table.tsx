@@ -9,7 +9,7 @@ import { ChannelBadge } from '@/components/shared/channel-badge';
 import { NotificationActionMenu } from './notification-action-menu';
 import { NotificationDetailRow } from './notification-detail-row';
 import { formatRelativeTime, formatDateTime } from '@/lib/utils/date';
-import { maskEmail, maskPhone, shortId, truncate } from '@/lib/utils/format';
+import { maskEmail, maskPhone, shortId, truncate, isMockProvider } from '@/lib/utils/format';
 import { AlertTriangle, Hash, ChevronDown, ChevronRight } from 'lucide-react';
 import type { Notification } from '../types';
 
@@ -24,8 +24,11 @@ interface NotificationTableProps {
 }
 
 function getRecipientDisplay(n: Notification): { value: string; type: string } | null {
-  if (n.recipientEmail) return { value: maskEmail(n.recipientEmail), type: 'email' };
-  if (n.recipientPhone) return { value: maskPhone(n.recipientPhone), type: 'phone' };
+  // Mock providers keep the actual recipient visible for debugging; real
+  // providers keep PII masked as usual.
+  const mock = isMockProvider(n.provider);
+  if (n.recipientEmail) return { value: mock ? n.recipientEmail : maskEmail(n.recipientEmail), type: 'email' };
+  if (n.recipientPhone) return { value: mock ? n.recipientPhone : maskPhone(n.recipientPhone), type: 'phone' };
   if (n.recipientId) return { value: shortId(n.recipientId), type: 'id' };
   return null;
 }

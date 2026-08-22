@@ -14,7 +14,7 @@ import { useNotification, useNotificationDeliveries, useRetryNotification, useCa
 import { Skeleton } from '@minisource/ui';
 import { ErrorState } from '@minisource/ui';
 import { ArrowLeft } from 'lucide-react';
-import { maskEmail, maskPhone, shortId } from '@/lib/utils/format';
+import { maskEmail, maskPhone, shortId, isMockProvider } from '@/lib/utils/format';
 import { formatDateTime } from '@/lib/utils/date';
 
 export default function NotificationDetailPage() {
@@ -99,13 +99,13 @@ export default function NotificationDetailPage() {
               {notification.recipientEmail && (
                 <div className="flex justify-between">
                   <span className="text-muted-foreground">{t('channels.email')}</span>
-                  <span className="font-mono text-xs">{maskEmail(notification.recipientEmail)}</span>
+                  <span className="font-mono text-xs">{isMockProvider(notification.provider) ? notification.recipientEmail : maskEmail(notification.recipientEmail)}</span>
                 </div>
               )}
               {notification.recipientPhone && (
                 <div className="flex justify-between">
                   <span className="text-muted-foreground">{t('channels.sms')}</span>
-                  <span className="font-mono text-xs">{maskPhone(notification.recipientPhone)}</span>
+                  <span className="font-mono text-xs">{isMockProvider(notification.provider) ? notification.recipientPhone : maskPhone(notification.recipientPhone)}</span>
                 </div>
               )}
               {notification.recipientId && (
@@ -153,7 +153,7 @@ export default function NotificationDetailPage() {
         </div>
 
         {/* Timeline */}
-        <Card><CardHeader><CardTitle>{t('notifications.timeline')}</CardTitle></CardHeader><CardContent>
+        <Card><CardHeader><CardTitle>{t('notifications.timeline.title')}</CardTitle></CardHeader><CardContent>
           <NotificationTimeline notification={notification} />
         </CardContent></Card>
 

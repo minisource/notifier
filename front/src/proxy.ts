@@ -18,7 +18,7 @@ const intlMiddleware = createMiddleware({
 // incoming pathname keeps the '/notifier' prefix, so the standard
 // `api|_next|_vercel` exclusions can't match. Skip non-page requests here so
 // next-intl never rewrites them to a locale-prefixed URL (which would 404).
-export default function middleware(request: NextRequest) {
+export function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
   if (

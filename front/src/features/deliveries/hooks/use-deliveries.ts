@@ -7,6 +7,9 @@ export function useDeliveries(params?: ListDeliveriesParams) {
   return useQuery({
     queryKey: deliveriesKeys.list(params as Record<string, unknown>),
     queryFn: () => listDeliveries(params),
+    // Polling fallback: delivery status changes are pushed over the admin SSE
+    // stream (notification.* events invalidate this key); poll as fallback.
+    refetchInterval: 30000,
   });
 }
 

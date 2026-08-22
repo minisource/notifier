@@ -7,6 +7,9 @@ export function useTemplates(params?: { type?: string; locale?: string }) {
   return useQuery({
     queryKey: templatesKeys.list(params as Record<string, unknown>),
     queryFn: () => listTemplates(params),
+    // Polling fallback: template changes are pushed over the admin SSE stream
+    // (admin.config_changed invalidates this key); poll as a fallback.
+    refetchInterval: 30000,
   });
 }
 

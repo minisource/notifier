@@ -14,6 +14,13 @@ type NotificationRepository interface {
 	Create(ctx context.Context, notification *models.Notification) error
 	GetByID(ctx context.Context, id uuid.UUID) (*models.Notification, error)
 	GetByUserID(ctx context.Context, userID uuid.UUID, limit, offset int) ([]*models.Notification, int64, error)
+	// GetByUserIDInTenant retrieves paginated notifications for a user,
+	// optionally scoped to a tenant (uuid.Nil skips tenant filtering).
+	GetByUserIDInTenant(ctx context.Context, userID, tenantID uuid.UUID, limit, offset int) ([]*models.Notification, int64, error)
+	// GetByUserIDFiltered retrieves paginated notifications for a user with
+	// optional tenant scope, read-status, type and text-search filters
+	// (nil/empty values are skipped).
+	GetByUserIDFiltered(ctx context.Context, userID, tenantID uuid.UUID, readOnly *bool, typeFilter, search string, limit, offset int) ([]*models.Notification, int64, error)
 	Update(ctx context.Context, notification *models.Notification) error
 	UpdateStatus(ctx context.Context, id uuid.UUID, status models.NotificationStatus) error
 	Delete(ctx context.Context, id uuid.UUID) error
@@ -94,6 +101,12 @@ type NotificationRepository interface {
 	// SetProvider records which provider handled a notification (used after a
 	// send attempt resolves so per-provider stats are accurate).
 	SetProvider(ctx context.Context, id uuid.UUID, provider string) error
+
+	// SetContent persists resolved subject/body onto a notification once a send
+	// attempt has produced the final message text (template placeholders
+	// substituted). Partial update only — status/retry fields are untouched,
+	// so it is safe against concurrent worker writes.
+	SetContent(ctx context.Context, id uuid.UUID, subject, body string) error
 
 	// HoldForPause freezes a delivery into status=held WITHOUT consuming a
 	// retry budget or touching retry_count. It records which pause generation
@@ -199,16 +212,26 @@ func (r *notificationRepository) GetByID(ctx context.Context, id uuid.UUID) (*mo
 }
 
 func (r *notificationRepository) GetByUserID(ctx context.Context, userID uuid.UUID, limit, offset int) ([]*models.Notification, int64, error) {
+	return r.GetByUserIDInTenant(ctx, userID, uuid.Nil, limit, offset)
+}
+
+// GetByUserIDInTenant retrieves paginated notifications for a user, optionally
+// scoped to a tenant. Pass uuid.Nil as tenantID to skip tenant filtering.
+func (r *notificationRepository) GetByUserIDInTenant(ctx context.Context, userID, tenantID uuid.UUID, limit, offset int) ([]*models.Notification, int64, error) {
 	r.logger.Debug(logging.Postgres, logging.Select, "Getting notifications by user ID", map[logging.ExtraKey]interface{}{
-		"userId": userID,
-		"limit":  limit,
-		"offset": offset,
+		"userId":   userID,
+		"tenantId": tenantID,
+		"limit":    limit,
+		"offset":   offset,
 	})
 
 	var notifications []*models.Notification
 	var total int64
 
 	query := r.db.WithContext(ctx).Model(&models.Notification{}).Where("user_id = ?", userID)
+	if tenantID != uuid.Nil {
+		query = query.Where("tenant_id = ?", tenantID)
+	}
 
 	// Get total count
 	if err := query.Count(&total).Error; err != nil {
@@ -237,6 +260,64 @@ func (r *notificationRepository) GetByUserID(ctx context.Context, userID uuid.UU
 		"count":  len(notifications),
 		"total":  total,
 	})
+
+	return notifications, total, nil
+}
+
+// GetByUserIDFiltered retrieves paginated notifications for a user with
+// optional tenant scope, read-status, type and text-search filters.
+// readOnly: nil = all, true = unread only, false = read only.
+func (r *notificationRepository) GetByUserIDFiltered(ctx context.Context, userID, tenantID uuid.UUID, readOnly *bool, typeFilter, search string, limit, offset int) ([]*models.Notification, int64, error) {
+	r.logger.Debug(logging.Postgres, logging.Select, "Getting user notifications (filtered)", map[logging.ExtraKey]interface{}{
+		"userId":   userID,
+		"tenantId": tenantID,
+		"limit":    limit,
+		"offset":   offset,
+	})
+
+	var notifications []*models.Notification
+	var total int64
+
+	query := r.db.WithContext(ctx).Model(&models.Notification{}).Where("user_id = ?", userID)
+	if tenantID != uuid.Nil {
+		query = query.Where("tenant_id = ?", tenantID)
+	}
+	if readOnly != nil {
+		if *readOnly {
+			query = query.Where("read_at IS NULL")
+		} else {
+			query = query.Where("read_at IS NOT NULL")
+		}
+	}
+	if typeFilter != "" {
+		query = query.Where("type = ?", typeFilter)
+	}
+	if search != "" {
+		searchPattern := "%" + search + "%"
+		query = query.Where("subject ILIKE ? OR body ILIKE ?", searchPattern, searchPattern)
+	}
+
+	// Get total count matching the filters
+	if err := query.Count(&total).Error; err != nil {
+		r.logger.Error(logging.Postgres, logging.Select, err.Error(), map[logging.ExtraKey]interface{}{
+			"userId": userID,
+		})
+		return nil, 0, err
+	}
+
+	// Get paginated results
+	result := query.Preload("Template").
+		Order("created_at DESC").
+		Limit(limit).
+		Offset(offset).
+		Find(&notifications)
+
+	if result.Error != nil {
+		r.logger.Error(logging.Postgres, logging.Select, result.Error.Error(), map[logging.ExtraKey]interface{}{
+			"userId": userID,
+		})
+		return nil, 0, result.Error
+	}
 
 	return notifications, total, nil
 }
@@ -783,6 +864,31 @@ func (r *notificationRepository) ListAll(ctx context.Context, filter Notificatio
 	}
 
 	return notifications, total, nil
+}
+
+func (r *notificationRepository) SetContent(ctx context.Context, id uuid.UUID, subject, body string) error {
+	updates := map[string]interface{}{}
+	if subject != "" {
+		updates["subject"] = subject
+	}
+	if body != "" {
+		updates["body"] = body
+	}
+	if len(updates) == 0 {
+		return nil
+	}
+	updates["updated_at"] = time.Now()
+	result := r.db.WithContext(ctx).Model(&models.Notification{}).
+		Where("id = ?", id).
+		Updates(updates)
+	if result.Error != nil {
+		r.logger.Error(logging.Postgres, logging.Update, "Failed to set notification content", map[logging.ExtraKey]interface{}{
+			"id":    id,
+			"error": result.Error.Error(),
+		})
+		return result.Error
+	}
+	return nil
 }
 
 func (r *notificationRepository) SetProvider(ctx context.Context, id uuid.UUID, provider string) error {

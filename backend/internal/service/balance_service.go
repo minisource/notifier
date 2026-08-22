@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/minisource/go-common/logging"
 	"github.com/minisource/notifier/config"
+	"github.com/minisource/notifier/internal/events"
 	"github.com/minisource/notifier/internal/models"
 	"github.com/minisource/notifier/internal/provider"
 	"github.com/minisource/notifier/internal/repository"
@@ -75,6 +76,7 @@ type BalanceService struct {
 	logger       logging.Logger
 	providerRepo repository.ProviderRepository
 	balanceRepo  repository.ProviderBalanceRepository
+	events       *events.Bus
 }
 
 // NewBalanceService creates the balance service.
@@ -90,6 +92,12 @@ func NewBalanceService(
 		providerRepo: providerRepo,
 		balanceRepo:  balanceRepo,
 	}
+}
+
+// SetEventBus wires the realtime admin event bus so balance refresh outcomes
+// are pushed to connected admin dashboards. Optional — nil is safe.
+func (s *BalanceService) SetEventBus(bus *events.Bus) {
+	s.events = bus
 }
 
 // RefreshAll refreshes the balance for every enabled provider account that has
@@ -263,6 +271,15 @@ func (s *BalanceService) RefreshAccount(ctx context.Context, providerID uuid.UUI
 	}
 
 	result.HealthLevel = health.HealthLevel
+	if s.events != nil {
+		s.events.Publish(events.TypeProviderBalance, map[string]any{
+			"providerId":  p.ID,
+			"name":        p.Name,
+			"channel":     p.Channel,
+			"success":     res.Success,
+			"healthLevel": health.HealthLevel,
+		})
+	}
 	return result, nil
 }
 

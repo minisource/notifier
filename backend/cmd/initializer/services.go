@@ -6,6 +6,7 @@ import (
 	"github.com/minisource/go-common/logging"
 	"github.com/minisource/go-sdk/auth"
 	"github.com/minisource/notifier/config"
+	"github.com/minisource/notifier/internal/events"
 	"github.com/minisource/notifier/internal/retention"
 	"github.com/minisource/notifier/internal/service"
 	"gorm.io/gorm"
@@ -13,17 +14,18 @@ import (
 	"github.com/minisource/notifier/internal/worker"
 )// Services holds all service instances
 type Services struct {
-	Notification     *service.NotificationService
-	Template         *service.TemplateService
-	Preference       *service.PreferenceService
-	Reminder         *service.ReminderService
-	Worker           *worker.NotificationWorker
-	WebSocketHub     *websocket.Hub
-	AuthClient       *auth.Client
-	Balance          *service.BalanceService
-	BalanceScheduler *service.BalanceScheduler
-	DeliveryControl  *service.DeliveryControlService
+	Notification       *service.NotificationService
+	Template           *service.TemplateService
+	Preference         *service.PreferenceService
+	Reminder           *service.ReminderService
+	Worker             *worker.NotificationWorker
+	WebSocketHub       *websocket.Hub
+	AuthClient         *auth.Client
+	Balance            *service.BalanceService
+	BalanceScheduler   *service.BalanceScheduler
+	DeliveryControl    *service.DeliveryControlService
 	RetentionScheduler *retention.Scheduler
+	Events             *events.Bus
 }
 
 // InitServices creates all service instances
@@ -35,6 +37,10 @@ func InitServices(cfg *config.Config, repos *Repositories, logger logging.Logger
 	logger.Info(logging.General, logging.Startup, "Initializing WebSocket hub", nil)
 	wsHub := websocket.NewHub(logger)
 	wsHub.Start()
+
+	// Initialize the realtime admin event bus (SSE /v1/admin/events).
+	logger.Info(logging.General, logging.Startup, "Initializing realtime event bus", nil)
+	eventBus := events.NewBus(logger)
 
 	// Initialize the global outbound delivery pause service FIRST so the
 	// handler adapters (final provider-boundary gate) get a service instance
@@ -48,6 +54,7 @@ func InitServices(cfg *config.Config, repos *Repositories, logger logging.Logger
 		repos.DeliveryControl,
 		repos.Notification,
 	)
+	deliveryControlService.SetEventBus(eventBus)
 
 	// Initialize notification service (without worker initially)
 	logger.Info(logging.General, logging.Startup, "Initializing notification service", nil)
@@ -93,6 +100,7 @@ func InitServices(cfg *config.Config, repos *Repositories, logger logging.Logger
 		repos.Provider,
 		repos.ProviderBalance,
 	)
+	balanceService.SetEventBus(eventBus)
 	balanceScheduler := service.NewBalanceScheduler(cfg, logger, balanceService)
 
 	// Create handler adapters
@@ -132,6 +140,7 @@ func InitServices(cfg *config.Config, repos *Repositories, logger logging.Logger
 		digestService,
 		deliveryControlService,
 	)
+	notificationWorker.SetEventBus(eventBus)
 
 	// Set worker on digest service (breaks circular dependency)
 	digestService.SetWorker(notificationWorker)
@@ -156,18 +165,23 @@ func InitServices(cfg *config.Config, repos *Repositories, logger logging.Logger
 		deliveryControlService,
 	)
 
+	// Wire the realtime event bus into the notification service (published
+	// after the second construction below so the final instance has it).
+	notificationService.SetEventBus(eventBus)
+
 	return &Services{
-		Notification:      notificationService,
-		Template:          templateService,
-		Preference:        preferenceService,
-		Reminder:          reminderService,
-		Worker:            notificationWorker,
-		WebSocketHub:      wsHub,
-		AuthClient:        authClient,
-		Balance:           balanceService,
-		BalanceScheduler:  balanceScheduler,
-		DeliveryControl:   deliveryControlService,
+		Notification:       notificationService,
+		Template:           templateService,
+		Preference:         preferenceService,
+		Reminder:           reminderService,
+		Worker:             notificationWorker,
+		WebSocketHub:       wsHub,
+		AuthClient:         authClient,
+		Balance:            balanceService,
+		BalanceScheduler:   balanceScheduler,
+		DeliveryControl:    deliveryControlService,
 		RetentionScheduler: initRetention(repos.DB, logger),
+		Events:             eventBus,
 	}
 }
 

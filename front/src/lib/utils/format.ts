@@ -45,3 +45,13 @@ export function truncate(str: string, maxLength: number): string {
   if (str.length <= maxLength) return str;
   return str.slice(0, maxLength) + '...';
 }
+
+/**
+ * Reports whether a provider name refers to a mock/dev provider (e.g. "mock",
+ * "mock-sms", "mock_email"). Mock providers keep message content visible, so
+ * masking of recipients/values can be relaxed for them.
+ */
+export function isMockProvider(provider?: string): boolean {
+  if (!provider) return false;
+  return provider.toLowerCase().includes('mock');
+}

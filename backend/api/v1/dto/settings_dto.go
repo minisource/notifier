@@ -22,6 +22,12 @@ type NotificationSettingsResponse struct {
 
 	// Retention
 	RetentionDays int `json:"retentionDays"`
+
+	// ContentRedactMode controls redaction of sensitive content (OTP codes,
+	// tokens, message params) in provider attempt logs and recipient display.
+	// auto (default): redact real providers, keep mock providers visible;
+	// always: redact everything; never: keep everything visible.
+	ContentRedactMode string `json:"contentRedactMode"`
 }
 
 // EnabledChannels represents which notification channels are enabled
@@ -68,6 +74,7 @@ type UpdateNotificationSettingsRequest struct {
 	RateLimit               *RateLimit                  `json:"rateLimit,omitempty"`
 	QuietHours              *QuietHoursConfig           `json:"quietHours,omitempty"`
 	RetentionDays           *int                        `json:"retentionDays,omitempty"`
+	ContentRedactMode       *string                     `json:"contentRedactMode,omitempty"`
 }
 
 // DefaultNotificationSettings returns the default notification settings
@@ -92,7 +99,8 @@ func DefaultNotificationSettings() *NotificationSettingsResponse {
 			PerMinute: 100,
 			PerHour:   1000,
 		},
-		QuietHours:    nil,
-		RetentionDays: 90,
+		QuietHours:       nil,
+		RetentionDays:    90,
+		ContentRedactMode: "auto",
 	}
 }

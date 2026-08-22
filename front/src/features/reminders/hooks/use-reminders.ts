@@ -7,6 +7,9 @@ export function useReminders() {
   return useQuery({
     queryKey: remindersKeys.lists(),
     queryFn: listReminders,
+    // Polling fallback: reminder changes are pushed over the admin SSE stream
+    // (admin.config_changed invalidates this key); poll as a fallback.
+    refetchInterval: 30000,
   });
 }
 

@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/minisource/go-common/logging"
 	"github.com/minisource/notifier/config"
+	"github.com/minisource/notifier/internal/events"
 	"github.com/minisource/notifier/internal/models"
 	"github.com/minisource/notifier/internal/repository"
 )
@@ -46,10 +47,11 @@ var ErrIdempotencyConflict = errors.New("idempotency key already used with a dif
 //   - Resume releases held work gradually (controlled release) to avoid a
 //     thundering herd.
 type DeliveryControlService struct {
-	repo     repository.DeliveryControlRepository
+	repo      repository.DeliveryControlRepository
 	notifRepo repository.NotificationRepository
-	logger   logging.Logger
-	cfg      *config.DeliveryControlConfig
+	logger    logging.Logger
+	cfg       *config.DeliveryControlConfig
+	events    *events.Bus
 
 	mu        sync.RWMutex
 	cached    *models.DeliveryControlState
@@ -70,6 +72,27 @@ func NewDeliveryControlService(
 		logger:    logger,
 		cfg:       cfg,
 	}
+}
+
+// SetEventBus wires the realtime admin event bus so pause/resume transitions
+// are pushed to connected admin dashboards. Optional — nil is safe.
+func (s *DeliveryControlService) SetEventBus(bus *events.Bus) {
+	s.events = bus
+}
+
+// publishStateChanged emits a sanitized delivery_control.state_changed event.
+func (s *DeliveryControlService) publishStateChanged(from, to, actor, reason, mode string, version int64) {
+	if s.events == nil {
+		return
+	}
+	s.events.Publish(events.TypeDeliveryControlState, map[string]any{
+		"state":     to,
+		"fromState": from,
+		"actor":     actor,
+		"reason":    reason,
+		"mode":      mode,
+		"version":   version,
+	})
 }
 
 // cacheTTL returns the cache validity window (default 2s).
@@ -198,6 +221,7 @@ func (s *DeliveryControlService) RequestPause(ctx context.Context, actor, mode, 
 	state.Version = newVersion
 	s.invalidate()
 	s.createEvent(ctx, models.DeliveryControlActionPauseEffective, actor, reason, mode, prev, state.State, newVersion)
+	s.publishStateChanged(prev, state.State, actor, reason, mode, newVersion)
 	s.logger.Warn(logging.General, logging.Update, "Global outbound delivery PAUSED", map[logging.ExtraKey]interface{}{
 		"actor": actor, "reason": reason, "mode": mode, "version": newVersion,
 	})
@@ -232,6 +256,7 @@ func (s *DeliveryControlService) RequestResume(ctx context.Context, actor, reaso
 	state.Version = newVersion
 	s.invalidate()
 	s.createEvent(ctx, models.DeliveryControlActionResumeEffective, actor, reason, state.Mode, prev, state.State, newVersion)
+	s.publishStateChanged(prev, state.State, actor, reason, state.Mode, newVersion)
 	s.logger.Warn(logging.General, logging.Update, "Global outbound delivery RESUMED", map[logging.ExtraKey]interface{}{
 		"actor": actor, "reason": reason, "version": newVersion,
 	})

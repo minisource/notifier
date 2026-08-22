@@ -17,6 +17,7 @@ import { Sidebar } from '@/components/layout/sidebar';
 import { LanguageSwitcher } from '@/components/layout/language-switcher';
 import { UserMenu } from '@/components/layout/user-menu';
 import { NotificationCenterWrapper } from '@/features/notifier/notification-center/notification-center-wrapper';
+import { RealtimeStatusIndicator } from '@/features/notifier/realtime/realtime-status-indicator';
 import { useAdminAuth } from '@/features/auth/admin-auth-context';
 import { useTranslations } from 'next-intl';
 
@@ -104,6 +105,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               }
               right={
                 <div className="flex items-center gap-1.5">
+                  <RealtimeStatusIndicator />
                   <NotificationCenterWrapper />
                   <div className="mx-1 h-6 w-px bg-border/50" />
                   <LanguageSwitcher />

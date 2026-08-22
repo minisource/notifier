@@ -91,7 +91,30 @@ func (h *MeHandler) ListMyNotifications(c *fiber.Ctx) error {
 	pageSize := c.QueryInt("pageSize", 20)
 	offset := (page - 1) * pageSize
 
-	notifications, total, err := h.notificationService.GetUserNotifications(c.Context(), userID, pageSize, offset)
+	// Optional tenant scoping (used by tenant-aware clients like DiviPay)
+	tenantID := uuid.Nil
+	if raw := c.Query("tenantId"); raw != "" {
+		if parsed, err := uuid.Parse(raw); err == nil {
+			tenantID = parsed
+		}
+	}
+
+	// Read-status filter: status=read | unread (empty = all)
+	var readOnly *bool
+	switch c.Query("status") {
+	case "unread":
+		b := true
+		readOnly = &b
+	case "read":
+		b := false
+		readOnly = &b
+	}
+
+	// Free-text search (subject/body) + channel/type filter
+	search := c.Query("search")
+	typeFilter := c.Query("type")
+
+	notifications, total, err := h.notificationService.GetUserNotificationsFiltered(c.Context(), userID, tenantID, readOnly, typeFilter, search, pageSize, offset)
 	if err != nil {
 		return response.InternalError(c, "Failed to list notifications: "+err.Error())
 	}

@@ -11,9 +11,18 @@ import { Skeleton } from '@minisource/ui';
 import { EmptyState } from '@minisource/ui';
 import { ChannelBadge } from '@/components/shared/channel-badge';
 import { useState } from 'react';
-import { Server, RefreshCw, Plus, Star, CheckCircle, AlertTriangle, XCircle, Ban, Wifi, Loader2, Gauge, Building2, Globe } from 'lucide-react';
-import { useProviders, useToggleProviderStatus, useSetDefaultProvider, useProviderBalanceHealth } from '@/features/providers/hooks/use-providers';
+import { Server, RefreshCw, Plus, Star, CheckCircle, AlertTriangle, XCircle, Ban, Wifi, Loader2, Gauge, Building2, Globe, FlaskConical, MessageSquare, Mail, Smartphone } from 'lucide-react';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@minisource/ui';
+import { useProviders, useToggleProviderStatus, useSetDefaultProvider, useProviderBalanceHealth, useCreateProvider } from '@/features/providers/hooks/use-providers';
 import { useTenants } from '@/features/tenants/hooks/use-tenants';
+import { ALL_TENANTS } from '@/stores/tenant.store';
 import { MetricCard } from '@minisource/ui';
 import { ProviderTestDialog } from '@/features/providers/components/provider-test-dialog';
 import { ProviderActionsMenu } from '@/features/providers/components/provider-actions-menu';
@@ -27,7 +36,7 @@ export default function ProvidersPage() {
   const router = useRouter();
   const { data: providers, isLoading, isError, error, refetch, isFetching } = useProviders();
   const { data: balanceHealth } = useProviderBalanceHealth();
-  const { tenants } = useTenants();
+  const { tenants, activeTenant } = useTenants();
   const tenantName = (id?: string) => id ? tenants.find(t => t.id === id)?.name : undefined;
   const toggleStatusMutation = useToggleProviderStatus();
   const setDefaultMutation = useSetDefaultProvider();
@@ -35,6 +44,8 @@ export default function ProvidersPage() {
   const [deleteTarget, setDeleteTarget] = useState<{ id: string; name: string; channel: string } | null>(null);
   const [checkingAll, setCheckingAll] = useState(false);
   const [checkingIds, setCheckingIds] = useState<Record<string, boolean>>({});
+  const [mockCreating, setMockCreating] = useState<'sms' | 'email' | 'push' | null>(null);
+  const createMockMutation = useCreateProvider();
 
   const activeCount = providers?.filter(p => p.status === 'active').length || 0;
   const inactiveCount = providers?.filter(p => p.status === 'inactive' || p.status === 'disabled').length || 0;
@@ -127,6 +138,42 @@ export default function ProvidersPage() {
     }
   };
 
+  // One-click creation of a mock/dev provider (no real gateway is contacted —
+  // every send succeeds and the full message content stays visible in logs).
+  // Useful when a mock provider was deleted or none is configured yet.
+  const handleCreateMock = async (channel: 'sms' | 'email' | 'push') => {
+    setMockCreating(channel);
+    try {
+      await createMockMutation.mutateAsync({
+        // Respect the active tenant like the create form does — a mock provider
+        // created while a tenant is selected belongs to that tenant.
+        tenantId:
+          activeTenant && activeTenant.id !== ALL_TENANTS.id
+            ? activeTenant.id
+            : ALL_TENANTS.id,
+        name:
+          channel === 'sms'
+            ? 'Mock SMS'
+            : channel === 'email'
+              ? 'Mock Email'
+              : 'Mock Push',
+        channel,
+        type: 'mock',
+        status: 'active',
+        priority: 1,
+        isDefault: false,
+        description: 'Mock provider for development — sends always succeed and message content is kept visible',
+        config: { provider: 'mock' },
+      });
+      toast.success(t('providers.mock_created') || 'Mock provider created');
+      refetch();
+    } catch (err: any) {
+      toast.error(err?.message || 'Failed to create mock provider');
+    } finally {
+      setMockCreating(null);
+    }
+  };
+
   // Runs a REAL connectivity check against this provider's own API.
   const handleCheckProvider = async (id: string, name: string) => {
     setCheckingIds((prev) => ({ ...prev, [id]: true }));
@@ -179,6 +226,30 @@ export default function ProvidersPage() {
             <RefreshCw className={`ml-1.5 h-4 w-4 ${isFetching ? 'animate-spin' : ''}`} />
             {t('observability.refresh')}
           </Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="outline" size="sm" disabled={mockCreating !== null}>
+                {mockCreating ? <Loader2 className="ml-1.5 h-4 w-4 animate-spin" /> : <FlaskConical className="ml-1.5 h-4 w-4" />}
+                {t('providers.add_mock') || 'Add Mock'}
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-56">
+              <DropdownMenuLabel>{t('providers.add_mock_label') || 'Create mock provider'}</DropdownMenuLabel>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onClick={() => handleCreateMock('sms')} disabled={mockCreating !== null}>
+                <MessageSquare className="ml-2 h-4 w-4" />
+                {t('providers.mock_sms') || 'Mock SMS'}
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => handleCreateMock('email')} disabled={mockCreating !== null}>
+                <Mail className="ml-2 h-4 w-4" />
+                {t('providers.mock_email') || 'Mock Email'}
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => handleCreateMock('push')} disabled={mockCreating !== null}>
+                <Smartphone className="ml-2 h-4 w-4" />
+                {t('providers.mock_push') || 'Mock Push'}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
           <Button size="sm" onClick={() => router.push(`/providers/new`)}>
             <Plus className="ml-1.5 h-4 w-4" />
             {t('providers.create') || 'Create Provider'}
@@ -304,6 +375,7 @@ export default function ProvidersPage() {
               'SMS providers: Kavenegar, Twilio, or custom SMPP',
               'Email providers: SMTP server, SendGrid, or custom API',
               'Push providers: Firebase Cloud Messaging (FCM) or APNs',
+              'Mock providers: test sends without a real gateway — messages always succeed and content stays visible',
               'Each provider can be tested before enabling in production',
             ]}
           />

@@ -5,11 +5,13 @@ import (
 	"errors"
 	"math"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/minisource/go-common/logging"
 	"github.com/minisource/notifier/config"
+	"github.com/minisource/notifier/internal/events"
 	"github.com/minisource/notifier/internal/models"
 	"github.com/minisource/notifier/internal/repository"
 )
@@ -36,7 +38,9 @@ type NotificationWorker struct {
 	emailHandler  EmailHandler
 	pushHandler   PushHandler
 	digestService DigestProcessor
-	deliveryControl DeliveryControl}
+	deliveryControl DeliveryControl
+	events        *events.Bus
+	busyWorkers   atomic.Int32}
 
 // DigestProcessor interface for processing digest notifications
 type DigestProcessor interface {
@@ -110,6 +114,25 @@ func NewNotificationWorker(
 	}
 }
 
+// SetEventBus wires the realtime admin event bus so delivery status and
+// queue/worker stats transitions are pushed to connected admin dashboards.
+// Optional — nil is safe (events are simply not published).
+func (w *NotificationWorker) SetEventBus(bus *events.Bus) {
+	w.events = bus
+}
+
+// publishStatus emits a sanitized notification.status_changed event. Only the
+// notification ID and the new status — never body, recipient, or provider data.
+func (w *NotificationWorker) publishStatus(id uuid.UUID, status models.NotificationStatus) {
+	if w.events == nil {
+		return
+	}
+	w.events.Publish(events.TypeNotificationStatus, map[string]any{
+		"id":     id,
+		"status": status,
+	})
+}
+
 // Start starts the worker pool
 func (w *NotificationWorker) Start() {
 	w.logger.Info(logging.General, logging.Startup, "Starting notification workers", map[logging.ExtraKey]interface{}{
@@ -155,6 +178,12 @@ func (w *NotificationWorker) Start() {
 		w.wg.Add(1)
 		go w.deliveryControlProcessor()
 	}
+
+	// Start the realtime queue/worker stats publisher. It coalesces in-memory
+	// + DB queue depth into periodic low-frequency events (never per-job), so
+	// admin dashboards refresh their observability panels without polling.
+	w.wg.Add(1)
+	go w.statsPublisher()
 
 	w.logger.Info(logging.General, logging.Startup, "Notification workers started successfully", nil)
 }
@@ -322,7 +351,9 @@ func (w *NotificationWorker) worker(id int) {
 				return
 			}
 
+			w.busyWorkers.Add(1)
 			w.processJob(id, job)
+			w.busyWorkers.Add(-1)
 
 		case <-w.ctx.Done():
 			w.logger.Debug(logging.General, logging.Startup, "Worker context cancelled", map[logging.ExtraKey]interface{}{
@@ -331,6 +362,61 @@ func (w *NotificationWorker) worker(id int) {
 			return
 		}
 	}
+}
+
+// statsPublisher periodically emits coalesced queue/worker stats events for the
+// admin realtime stream. It runs on a slow ticker so the DB COUNT query and the
+// event rate stay low regardless of delivery throughput.
+func (w *NotificationWorker) statsPublisher() {
+	defer w.wg.Done()
+
+	ticker := time.NewTicker(10 * time.Second)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ticker.C:
+			w.publishWorkerStats()
+		case <-w.ctx.Done():
+			return
+		}
+	}
+}
+
+func (w *NotificationWorker) publishWorkerStats() {
+	if w.events == nil {
+		return
+	}
+
+	depth := int64(0)
+	if w.notifRepo != nil {
+		// Bound the depth read so a stalled DB can never wedge the stats
+		// publisher goroutine (which would silence all future stats events).
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		if d, err := w.notifRepo.GetQueueDepth(ctx); err == nil {
+			depth = d
+		}
+		cancel()
+	}
+
+	inMemory := int64(len(w.jobQueue))
+	capacity := int64(cap(w.jobQueue))
+	workers := int64(w.workers)
+	busy := int64(w.busyWorkers.Load())
+	if busy > workers {
+		busy = workers
+	}
+
+	w.events.Publish(events.TypeQueueStats, map[string]any{
+		"depth":     depth,
+		"inMemory":  inMemory,
+		"capacity":  capacity,
+	})
+	w.events.Publish(events.TypeWorkerStats, map[string]any{
+		"workers":   workers,
+		"busy":      busy,
+		"idle":      workers - busy,
+	})
 }
 
 // processJob processes a single notification job
@@ -360,6 +446,7 @@ func (w *NotificationWorker) processJob(workerID int, job *NotificationJob) {
 			"error":          err.Error(),
 		})
 	}
+	w.publishStatus(notification.ID, models.NotificationStatusSending)
 
 	// Create log entry for sending
 	w.createLog(ctx, notification.ID, "sending", models.NotificationStatusSending, "Attempting to send notification", "")
@@ -409,6 +496,7 @@ func (w *NotificationWorker) handleSuccess(ctx context.Context, notification *mo
 			"error":          err.Error(),
 		})
 	}
+	w.publishStatus(notification.ID, models.NotificationStatusSent)
 
 	// Persist which provider handled this notification (set by the adapter).
 	if err := w.notifRepo.SetProvider(ctx, notification.ID, notification.Provider); err != nil {
@@ -436,6 +524,7 @@ func (w *NotificationWorker) holdForPause(ctx context.Context, notification *mod
 			"error":          err.Error(),
 		})
 	}
+	w.publishStatus(notification.ID, models.NotificationStatusHeld)
 	w.createLog(ctx, notification.ID, "held", models.NotificationStatusHeld, "Held by global outbound delivery pause", "")
 }
 
@@ -483,6 +572,7 @@ func (w *NotificationWorker) handleFailure(ctx context.Context, notification *mo
 
 		// Create retry log
 		w.createLog(ctx, notification.ID, "retrying", models.NotificationStatusRetrying, "Scheduled for retry", err.Error())
+		w.publishStatus(notification.ID, models.NotificationStatusRetrying)
 	} else {
 		// Max retries reached — mark as dead-letter (canceled)
 		if err := w.notifRepo.MarkAsDeadLetter(ctx, notification.ID, err.Error()); err != nil {
@@ -500,6 +590,7 @@ func (w *NotificationWorker) handleFailure(ctx context.Context, notification *mo
 
 		// Create dead-letter log entry
 		w.createLog(ctx, notification.ID, "dead_letter", models.NotificationStatusCanceled, "Max retries exceeded, moved to dead-letter", err.Error())
+		w.publishStatus(notification.ID, models.NotificationStatusCanceled)
 	}
 }
 

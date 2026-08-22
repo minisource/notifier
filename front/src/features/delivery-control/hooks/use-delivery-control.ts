@@ -123,6 +123,7 @@ export function useDeliveryControlHistory(limit = 50) {
   return useQuery({
     queryKey: deliveryControlKeys.history(),
     queryFn: () => listDeliveryControlHistory(limit),
+    refetchInterval: 30000,
   });
 }
 
@@ -130,5 +131,7 @@ export function useHeldDeliveries(page = 1, pageSize = 20) {
   return useQuery({
     queryKey: deliveryControlKeys.held(page, pageSize),
     queryFn: () => listHeldDeliveries(page, pageSize),
+    // Held queue drains as the worker reprocesses — keep it fresh.
+    refetchInterval: 15000,
   });
 }

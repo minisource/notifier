@@ -60,6 +60,15 @@ var exactSensitiveBodyKeys = map[string]bool{
 	"code": true, // OTP/code values are sensitive in message payloads
 }
 
+// Content-redaction modes. The effective mode for a single provider attempt is
+// resolved by the send adapters (see RedactMode): "auto" means redact for real
+// providers but keep mock providers fully visible.
+const (
+	RedactModeAuto   = "auto"
+	RedactModeAlways = "always"
+	RedactModeNever  = "never"
+)
+
 // RedactionOptions controls body capture bounds.
 type RedactionOptions struct {
 	// MaxBodyBytes is the max captured size of a request/response body before
@@ -67,6 +76,12 @@ type RedactionOptions struct {
 	MaxBodyBytes int
 	// MaxPreviewChars bounds the stored message preview. 0 = no preview.
 	MaxPreviewChars int
+	// RedactMode controls whether sensitive values (code/token/otp/apiKey, ...)
+	// are replaced with MarkerRedacted. Empty or RedactModeAlways redacts;
+	// RedactModeNever keeps values verbatim (still truncated to MaxBodyBytes).
+	// "auto" is resolved by the caller before capture — SanitizeBody treats it
+	// as redact to stay fail-safe when left unresolved.
+	RedactMode string
 }
 
 // DefaultRedactionOptions returns safe defaults.
@@ -191,12 +206,22 @@ func looksLikeCredential(seg string) bool {
 
 // SanitizeBody redacts sensitive keys from a JSON body and truncates it.
 // Returns sanitized body, truncated flag, original size, captured size.
+//
+// When opts.RedactMode == RedactModeNever the sensitive-key redaction is
+// skipped (values are kept verbatim) but truncation still applies — used for
+// mock providers and for operators who explicitly opt out of redaction.
 func SanitizeBody(raw string, opts RedactionOptions) (string, bool, int, int) {
 	if raw == "" {
 		return "", false, 0, 0
 	}
 	original := len([]byte(raw))
-	sanitized := redactJSONString(raw)
+	var sanitized string
+	if opts.RedactMode == RedactModeNever {
+		sanitized = raw
+	} else {
+		// Fail-safe default: empty/auto/always all redact.
+		sanitized = redactJSONString(raw)
+	}
 	captured := len([]byte(sanitized))
 	truncated := false
 

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	appcfg "github.com/minisource/notifier/config"
+	"github.com/minisource/notifier/internal/platform/ismock"
 	providers "github.com/minisource/notifier/internal/platform/sms/platforms"
 )
 
@@ -38,6 +39,13 @@ func ParseProviderConfig(configJSON string) (*ProviderConfig, error) {
 // NewClientFromConfig creates an SMS client based on the provider configuration
 // Only providers with active implementations are supported
 func NewClientFromConfig(config *ProviderConfig) (providers.SmsClient, error) {
+	// Mock/dev providers never talk to a real gateway — they always succeed
+	// and record the would-be request. Any name containing "mock" works so a
+	// user-created provider (e.g. "mock-sms", "mock_email") is supported.
+	if ismock.IsMock(config.Provider) {
+		return providers.GetMockClient(), nil
+	}
+
 	switch config.Provider {
 	case "kavenegar":
 		return providers.GetKavenegarClient(config.APIKey, config.Template, config.SenderID)
@@ -83,6 +91,6 @@ func NewClientFromConfig(config *ProviderConfig) (providers.SmsClient, error) {
 			CheckPhone:       tg.CheckPhone,
 		})
 	default:
-		return nil, fmt.Errorf("unsupported or inactive SMS provider: %s (supported: kavenegar, twilio, tencent, huawei, infobip, msg91, netgsm, oson, smsbao, submail, telegram_gateway)", config.Provider)
+		return nil, fmt.Errorf("unsupported or inactive SMS provider: %s (supported: mock, kavenegar, twilio, tencent, huawei, infobip, msg91, netgsm, oson, smsbao, submail, telegram_gateway)", config.Provider)
 	}
 }

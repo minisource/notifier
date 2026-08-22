@@ -63,6 +63,7 @@ func mapNotificationToDetail(n *models.Notification) *dto.NotificationResponse {
 		RecipientPhone: n.RecipientPhone,
 		Subject:        n.Subject,
 		Body:           n.Body,
+		Metadata:       json.RawMessage(n.Metadata),
 		TemplateID:     n.TemplateID,
 		TemplateKey:    n.TemplateKey,
 		Locale:         n.Locale,

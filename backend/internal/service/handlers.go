@@ -16,6 +16,7 @@ import (
 	"github.com/minisource/notifier/internal/attemptlog"
 	"github.com/minisource/notifier/internal/models"
 	"github.com/minisource/notifier/internal/platform/email"
+	"github.com/minisource/notifier/internal/platform/ismock"
 	"github.com/minisource/notifier/internal/platform/push"
 	"github.com/minisource/notifier/internal/platform/sms"
 	smsplatforms "github.com/minisource/notifier/internal/platform/sms/platforms"
@@ -80,8 +81,8 @@ func (a *SMSHandlerAdapter) SendSMS(ctx context.Context, notification *models.No
 		"metadata_is_empty": notification.Metadata == "",
 	})
 
+	var metadata map[string]interface{}
 	if notification.Metadata != "" {
-		var metadata map[string]interface{}
 		if err := json.Unmarshal([]byte(notification.Metadata), &metadata); err == nil {
 			a.service.logger.Info(logging.General, logging.Api, "========== METADATA PARSED SUCCESSFULLY ==========", map[logging.ExtraKey]interface{}{
 				"notificationID": notification.ID,
@@ -147,6 +148,16 @@ func (a *SMSHandlerAdapter) SendSMS(ctx context.Context, notification *models.No
 	if len(data) == 0 && templateKey == "" && notification.Body != "" {
 		data["code"] = notification.Body
 		data["token"] = notification.Body
+	}
+
+	// Template-based gRPC sends carry the caller's plain-text message in
+	// metadata["body"] (the notification record body is populated later by
+	// the redaction-aware send pipeline). Hydrate it in memory now so previews
+	// and the resolved display message below can use it.
+	if notification.Body == "" {
+		if b, ok := metadata["body"].(string); ok && b != "" {
+			notification.Body = b
+		}
 	}
 
 	a.service.logger.Info(logging.General, logging.Api,
@@ -294,12 +305,14 @@ func (a *SMSHandlerAdapter) sendSMSViaProvider(ctx context.Context, notification
 	// Prepare message parameters
 	params := make(map[string]string)
 
-	// Look up SMS template from database if template key is provided
+	// Look up SMS template from database if template key is provided. The
+	// unified template (when found) is also used below to render the display
+	// body persisted on the notification record.
+	var unifiedTemplate *models.NotificationTemplate
 	if templateKey != "" {
 		// 1. Try resolving using the unified NotificationTemplate. The lookup is
 		// tenant-aware: a tenant-scoped template row wins, then the global row,
 		// so per-tenant provider template mappings resolve correctly.
-		var unifiedTemplate *models.NotificationTemplate
 		var utErr error
 		if notification.TemplateID != nil {
 			unifiedTemplate, utErr = a.service.templateRepo.GetByID(ctx, *notification.TemplateID)
@@ -399,17 +412,76 @@ func (a *SMSHandlerAdapter) sendSMSViaProvider(ctx context.Context, notification
 		params["code"] = notification.Body
 	}
 
+	// ---- Resolve the final message for the notification record ----
+	// Template-based sends (e.g. OTP via "verify") leave the notification body
+	// empty at creation because the final text is only known here: text-based
+	// providers put the rendered message in params["message"], lookup-based
+	// providers fall back to the unified template body (or the caller-provided
+	// body) with placeholders substituted. The resolved content is persisted
+	// ONLY when the redaction mode allows it (mock providers under auto, or an
+	// operator "never" policy) — real providers under auto/always keep the
+	// record redacted, consistent with the provider-log content policy.
+	displayMessage := params["message"]
+	if displayMessage == "" {
+		if unifiedTemplate != nil && unifiedTemplate.Body != "" {
+			displayMessage = unifiedTemplate.Body
+			for k, v := range data {
+				displayMessage = replacePlaceholder(displayMessage, k, v)
+			}
+		} else if notification.Body != "" {
+			displayMessage = notification.Body
+			for k, v := range data {
+				displayMessage = replacePlaceholder(displayMessage, k, v)
+			}
+		}
+	}
+	redactSensitive := a.service.ShouldRedactContent(ctx, config.Provider)
+	if !redactSensitive && displayMessage != "" {
+		subject := notification.Subject
+		if subject == "" && unifiedTemplate != nil {
+			subject = unifiedTemplate.Subject
+		}
+		notification.Body = displayMessage
+		if err := a.service.notifRepo.SetContent(ctx, notification.ID, subject, displayMessage); err != nil {
+			a.service.logger.Warn(logging.General, logging.Update,
+				"Failed to persist resolved notification content",
+				map[logging.ExtraKey]interface{}{
+					"notificationID": notification.ID,
+					"error":          err.Error(),
+				})
+		}
+	}
+
 	// ---- Provider Request Lifecycle Logging (durable attempt) ----
 	// One attempt row per provider call. Request metadata is sanitized before
 	// persistence: sensitive params (code/token/apiKey) are redacted, the
 	// recipient is never stored, and only a bounded preview + hash of the
 	// message content is captured. The attempt is opened BEFORE client
 	// creation so configuration failures are also recorded.
+	//
+	// The redaction mode is resolved per provider (setting provider_logs
+	// .redact_mode): mock providers stay fully visible by default (auto), real
+	// providers are always redacted unless the operator opts into "never".
 	opts := attemptlog.DefaultRedactionOptions()
+	if redactSensitive {
+		opts.RedactMode = attemptlog.RedactModeAlways
+	} else {
+		opts.RedactMode = attemptlog.RedactModeNever
+	}
 	rawBody, _ := json.Marshal(params)
 	bodySan, _, _, capturedSize := attemptlog.SanitizeBody(string(rawBody), opts)
 	contentHash := attemptlog.ContentHash(notification.Body)
 	preview := attemptlog.TruncatePreview(notification.Body, opts.MaxPreviewChars)
+	if redactSensitive {
+		// Real providers stay redacted: no body preview and no hash of the
+		// message (a short OTP code would be brute-forceable from its hash).
+		contentHash = ""
+		preview = ""
+	}
+	recipientMasked := attemptlog.MaskPhone(normalizedPhone)
+	if !redactSensitive {
+		recipientMasked = normalizedPhone
+	}
 	rec := a.service.GetProviderAttemptRecorder()
 	attempt := rec.Start(ctx, attemptlog.StartInput{
 		NotificationID:      notification.ID,
@@ -426,7 +498,7 @@ func (a *SMSHandlerAdapter) sendSMSViaProvider(ctx context.Context, notification
 		RequestSizeBytes:        capturedSize,
 		ContentHash:             contentHash,
 		BodyPreview:             preview,
-		RecipientMasked:         attemptlog.MaskPhone(normalizedPhone),
+		RecipientMasked:         recipientMasked,
 		CorrelationID:           notification.ID.String(),
 	})
 	startedAt := time.Now()
@@ -465,7 +537,7 @@ func (a *SMSHandlerAdapter) sendSMSViaProvider(ctx context.Context, notification
 	// returns an already-sanitized description — API key redacted, recipient
 	// masked, OTP tokens redacted — so the attempt log shows exactly what the
 	// provider receives, not the internal params map.
-	if describer, ok := client.(smsplatforms.RequestDescriber); ok {
+	if describer, ok := client.(smsplatforms.RequestDescriber); ok && (redactSensitive || ismock.IsMock(config.Provider)) {
 		method, reqURL, reqBody := describer.DescribeRequest(params, targets...)
 		if reqURL != "" {
 			bodySan, _, _, reqSize := attemptlog.SanitizeBody(reqBody, opts)
@@ -660,8 +732,22 @@ func (a *EmailHandlerAdapter) SendEmail(ctx context.Context, notification *model
 
 		// ---- Provider Request Lifecycle Logging (durable attempt) ----
 		opts := attemptlog.DefaultRedactionOptions()
+		redactSensitive := a.service.ShouldRedactContent(ctx, config.Provider)
+		if redactSensitive {
+			opts.RedactMode = attemptlog.RedactModeAlways
+		} else {
+			opts.RedactMode = attemptlog.RedactModeNever
+		}
 		contentHash := attemptlog.ContentHash(notification.Body)
 		preview := attemptlog.TruncatePreview(notification.Body, opts.MaxPreviewChars)
+		if redactSensitive {
+			contentHash = ""
+			preview = ""
+		}
+		recipientMasked := attemptlog.MaskEmail(notification.RecipientEmail)
+		if !redactSensitive {
+			recipientMasked = notification.RecipientEmail
+		}
 		rec := a.service.GetProviderAttemptRecorder()
 		attempt := rec.Start(ctx, attemptlog.StartInput{
 			NotificationID:      notification.ID,
@@ -677,7 +763,7 @@ func (a *EmailHandlerAdapter) SendEmail(ctx context.Context, notification *model
 			RequestSizeBytes:        0,
 			ContentHash:             contentHash,
 			BodyPreview:             preview,
-			RecipientMasked:         attemptlog.MaskEmail(notification.RecipientEmail),
+			RecipientMasked:         recipientMasked,
 			CorrelationID:           notification.ID.String(),
 		})
 		startedAt := time.Now()
@@ -849,6 +935,18 @@ func (a *PushHandlerAdapter) SendPush(ctx context.Context, notification *models.
 		return "", worker.ErrDeliveryPaused
 	}
 
+	// In-app notifications are delivered by simply existing in the user's
+	// inbox — no external push provider or device token is required.
+	if notification.Type == models.NotificationTypeInApp {
+		a.service.logger.Info(logging.General, logging.Api,
+			"In-app notification delivered to inbox (no provider needed)",
+			map[logging.ExtraKey]interface{}{
+				"notificationID": notification.ID,
+				"recipientID":    notification.RecipientID,
+			})
+		return notification.ID.String(), nil
+	}
+
 	a.service.logger.Info(logging.General, logging.Api,
 		"Sending push notification",
 		map[logging.ExtraKey]interface{}{
@@ -899,8 +997,22 @@ func (a *PushHandlerAdapter) SendPush(ctx context.Context, notification *models.
 
 		// ---- Provider Request Lifecycle Logging (durable attempt) ----
 		opts := attemptlog.DefaultRedactionOptions()
+		redactSensitive := a.service.ShouldRedactContent(ctx, config.Provider)
+		if redactSensitive {
+			opts.RedactMode = attemptlog.RedactModeAlways
+		} else {
+			opts.RedactMode = attemptlog.RedactModeNever
+		}
 		contentHash := attemptlog.ContentHash(notification.Body)
 		preview := attemptlog.TruncatePreview(notification.Body, opts.MaxPreviewChars)
+		if redactSensitive {
+			contentHash = ""
+			preview = ""
+		}
+		recipientMasked := attemptlog.MaskRecipient(notification.RecipientID, "push")
+		if !redactSensitive {
+			recipientMasked = notification.RecipientID
+		}
 		rec := a.service.GetProviderAttemptRecorder()
 		attempt := rec.Start(ctx, attemptlog.StartInput{
 			NotificationID:      notification.ID,
@@ -916,7 +1028,7 @@ func (a *PushHandlerAdapter) SendPush(ctx context.Context, notification *models.
 			RequestSizeBytes:        0,
 			ContentHash:             contentHash,
 			BodyPreview:             preview,
-			RecipientMasked:         attemptlog.MaskRecipient(notification.RecipientID, "push"),
+			RecipientMasked:         recipientMasked,
 			CorrelationID:           notification.ID.String(),
 		})
 		startedAt := time.Now()

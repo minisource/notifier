@@ -31,6 +31,14 @@ export interface NotificationSettings {
     end: string;
   } | null;
   retentionDays: number;
+  /**
+   * Controls redaction of sensitive content (OTP codes, tokens, message params)
+   * in provider logs and recipient display:
+   *  - auto   (default): redact real providers, keep mock providers visible
+   *  - always: redact everything
+   *  - never : keep everything visible
+   */
+  contentRedactMode: 'auto' | 'always' | 'never';
 }
 
 export async function fetchNotificationSettings(): Promise<NotificationSettings> {

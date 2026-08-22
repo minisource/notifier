@@ -9,6 +9,7 @@ import (
 	"github.com/minisource/go-common/logging"
 	"github.com/minisource/go-common/response"
 	"github.com/minisource/notifier/api/v1/dto"
+	"github.com/minisource/notifier/internal/events"
 	"github.com/minisource/notifier/internal/models"
 	"github.com/minisource/notifier/internal/repository"
 	"github.com/minisource/notifier/internal/service"
@@ -22,6 +23,7 @@ type BalanceHandler struct {
 	providerRepo   repository.ProviderRepository
 	balanceRepo    repository.ProviderBalanceRepository
 	logger         logging.Logger
+	events         *events.Bus
 }
 
 // NewBalanceHandler creates the handler.
@@ -37,6 +39,34 @@ func NewBalanceHandler(
 		balanceRepo:    balanceRepo,
 		logger:         logger,
 	}
+}
+
+// SetEventBus wires the realtime admin event bus so balance settings changes
+// and alert acknowledgements reach connected admin dashboards. Optional.
+func (h *BalanceHandler) SetEventBus(bus *events.Bus) {
+	h.events = bus
+}
+
+// publishProviderConfigChanged emits admin.config_changed for the provider
+// entity (provider config was mutated — e.g. balance monitoring settings).
+func (h *BalanceHandler) publishProviderConfigChanged() {
+	if h.events == nil {
+		return
+	}
+	h.events.Publish(events.TypeAdminConfig, map[string]any{
+		"entity": "provider",
+	})
+}
+
+// publishBalanceChanged emits provider.balance_changed after a manual balance
+// refresh or an alert state change so dashboards refetch balance data.
+func (h *BalanceHandler) publishBalanceChanged(providerID uuid.UUID) {
+	if h.events == nil {
+		return
+	}
+	h.events.Publish(events.TypeProviderBalance, map[string]any{
+		"providerId": providerID,
+	})
 }
 
 // ListHealth godoc
@@ -138,6 +168,8 @@ func (h *BalanceHandler) Refresh(c *fiber.Ctx) error {
 	if err != nil {
 		return response.InternalError(c, "Balance refresh failed: "+err.Error())
 	}
+	// BalanceService already published the refresh outcome event — nothing to
+	// do here; the response below is what the initiating tab needs.
 	return response.OK(c, &dto.BalanceRefreshResponse{
 		ProviderID:     res.ProviderID,
 		Name:           res.Name,
@@ -193,6 +225,7 @@ func (h *BalanceHandler) UpdateSettings(c *fiber.Ctx) error {
 	if err := h.saveBalanceSettings(c, p, req); err != nil {
 		return response.InternalError(c, "Failed to save balance settings: "+err.Error())
 	}
+	h.publishProviderConfigChanged()
 	return response.OK(c, req)
 }
 
@@ -257,6 +290,7 @@ func (h *BalanceHandler) Acknowledge(c *fiber.Ctx) error {
 	if err := h.balanceRepo.UpdateAlert(c.Context(), alert); err != nil {
 		return response.InternalError(c, "Failed to acknowledge alert")
 	}
+	h.publishBalanceChanged(alert.ProviderID)
 	return response.OK(c, mapAlert(alert))
 }
 

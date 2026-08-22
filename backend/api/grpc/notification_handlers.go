@@ -308,6 +308,20 @@ func (s *Server) SendSMS(ctx context.Context, req *pb.SendSMSRequest) (*pb.SendS
 		}, "body"))
 	}
 
+	// For template-based sends the final message is resolved server-side at
+	// send time, so the caller's plain-text body travels in metadata instead
+	// of the notification record. The record body is populated by the send
+	// pipeline only when the content-redaction policy allows it (mock
+	// providers by default, or an operator "never" policy) — real providers
+	// keep the record redacted, matching the provider-log content policy.
+	recordBody := body
+	if req.GetTemplate() != "" {
+		if body != "" {
+			metadata["body"] = body
+		}
+		recordBody = ""
+	}
+
 	// CRITICAL: Nest data under "data" key for handler parsing
 	if len(data) > 0 {
 		metadata["data"] = data
@@ -338,6 +352,17 @@ func (s *Server) SendSMS(ctx context.Context, req *pb.SendSMSRequest) (*pb.SendS
 	// Normalize phone number to E.164 format (+989123456789)
 	normalizedPhone := common.NormalizeIranPhone(phone)
 
+	// Fail fast when no active SMS provider is configured: without one the
+	// notification would be enqueued and silently fail in the worker, while the
+	// caller (e.g. auth OTP send) would believe delivery succeeded.
+	if !s.notifSvc.HasActiveProvider(ctx, "sms", nil) {
+		s.logger.Warn(logging.General, logging.ExternalService, "SMS send rejected: no active SMS provider", nil)
+		return &pb.SendSMSResponse{
+			Success: false,
+			Message: "SMS service is currently unavailable, no active provider configured",
+		}, nil
+	}
+
 	// Create a notification for SMS
 	// Note: idempotency_key is always set to a unique UUID so that retries from the caller
 	// (e.g. auth service's gRPC retry with exponential backoff) don't cause duplicate key violations
@@ -347,7 +372,8 @@ func (s *Server) SendSMS(ctx context.Context, req *pb.SendSMSRequest) (*pb.SendS
 		Type:            models.NotificationTypeSMS,
 		Priority:        models.NotificationPriorityNormal,
 		RecipientPhone:  normalizedPhone,
-		Body:            body,
+		Subject:         req.GetSubject(),
+		Body:            recordBody,
 		Metadata:        metadataJSON,
 		IdempotencyKey:  uuid.New().String(),
 		Status:          models.NotificationStatusPending,
@@ -370,6 +396,15 @@ func (s *Server) SendSMS(ctx context.Context, req *pb.SendSMSRequest) (*pb.SendS
 
 // SendEmail sends an email notification
 func (s *Server) SendEmail(ctx context.Context, req *pb.SendEmailRequest) (*pb.SendEmailResponse, error) {
+	// Fail fast when no active email provider is configured (see SendSMS).
+	if !s.notifSvc.HasActiveProvider(ctx, "email", nil) {
+		s.logger.Warn(logging.General, logging.ExternalService, "Email send rejected: no active email provider", nil)
+		return &pb.SendEmailResponse{
+			Success: false,
+			Message: "Email service is currently unavailable, no active provider configured",
+		}, nil
+	}
+
 	// Create a notification for Email
 	notification := &models.Notification{
 		UserID:         uuid.New(), // System notification
