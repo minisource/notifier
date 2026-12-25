@@ -16,7 +16,7 @@ const PAGE_SIZE = 20;
 
 const ATTEMPT_STATUSES = ['all', 'queued', 'preparing', 'sending', 'accepted', 'pending', 'delivered', 'failed', 'rejected', 'timed_out', 'cancelled', 'bounced', 'complained', 'unknown'];
 const CHANNELS = ['all', 'sms', 'email', 'push', 'in_app'];
-const PROVIDERS = ['all', 'kavenegar', 'twilio', 'smtp', 'sendgrid', 'fcm', 'mock', 'tencent', 'huawei', 'infobip', 'msg91', 'netgsm', 'oson', 'smsbao', 'submail'];
+const PROVIDERS = ['all', 'kavenegar', 'farazsms', 'twilio', 'smtp', 'sendgrid', 'fcm', 'mock', 'tencent', 'huawei', 'infobip', 'msg91', 'netgsm', 'oson', 'smsbao', 'submail'];
 
 export default function ProviderLogsPage() {
   const t = useTranslations();

@@ -49,6 +49,8 @@ func NewClientFromConfig(config *ProviderConfig) (providers.SmsClient, error) {
 	switch config.Provider {
 	case "kavenegar":
 		return providers.GetKavenegarClient(config.APIKey, config.Template, config.SenderID)
+	case "farazsms":
+		return providers.GetFarazSMSClient(config.APIKey, config.Template, config.SenderID)
 	case "twilio":
 		return providers.GetTwilioClient(config.AccessID, config.AccessKey, config.Template)
 	case "tencent":
@@ -91,6 +93,6 @@ func NewClientFromConfig(config *ProviderConfig) (providers.SmsClient, error) {
 			CheckPhone:       tg.CheckPhone,
 		})
 	default:
-		return nil, fmt.Errorf("unsupported or inactive SMS provider: %s (supported: mock, kavenegar, twilio, tencent, huawei, infobip, msg91, netgsm, oson, smsbao, submail, telegram_gateway)", config.Provider)
+		return nil, fmt.Errorf("unsupported or inactive SMS provider: %s (supported: mock, kavenegar, farazsms, twilio, tencent, huawei, infobip, msg91, netgsm, oson, smsbao, submail, telegram_gateway)", config.Provider)
 	}
 }

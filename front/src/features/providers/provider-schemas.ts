@@ -39,6 +39,15 @@ export const PROVIDER_TYPES: Record<string, ProviderTypeDef> = {
       { key: 'senderId', input: 'text' },
     ],
   },
+  farazsms: {
+    type: 'farazsms',
+    channels: SMS_CHANNELS,
+    fields: [
+      { key: 'apiKey', input: 'password', required: true, secret: true },
+      { key: 'template', input: 'text' },
+      { key: 'senderId', input: 'text', required: true },
+    ],
+  },
   twilio: {
     type: 'twilio',
     channels: SMS_CHANNELS,
@@ -169,7 +178,7 @@ export const PROVIDER_TYPES: Record<string, ProviderTypeDef> = {
 
 /** Deterministic display order for the type selector */
 const TYPE_ORDER: string[] = [
-  'mock', 'kavenegar', 'twilio', 'tencent', 'huawei', 'infobip', 'msg91',
+  'mock', 'kavenegar', 'farazsms', 'twilio', 'tencent', 'huawei', 'infobip', 'msg91',
   'netgsm', 'oson', 'smsbao', 'submail', 'smtp', 'fcm', 'custom',
 ];
 

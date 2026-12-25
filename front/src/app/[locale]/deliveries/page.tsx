@@ -21,12 +21,13 @@ import { formatRelativeTime, formatDateTime } from '@/lib/utils/date';
 
 const PAGE_SIZE = 20;
 const STATUS_OPTIONS = ['all', 'delivered', 'failed', 'processing', 'dead', 'retrying'];
-const PROVIDER_OPTIONS = ['all', 'smtp', 'kavenegar', 'fcm', 'sendgrid', 'apns'];
+const PROVIDER_OPTIONS = ['all', 'smtp', 'kavenegar', 'farazsms', 'fcm', 'sendgrid', 'apns'];
 
 const providerIcons: Record<string, React.ElementType> = {
   smtp: Mail,
   sendgrid: Mail,
   kavenegar: MessageSquare,
+  farazsms: MessageSquare,
   twilio: MessageSquare,
   fcm: Smartphone,
   apns: Smartphone,
