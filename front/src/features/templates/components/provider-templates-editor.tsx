@@ -21,7 +21,7 @@ export function ProviderTemplatesEditor({ value = [], onChange }: ProviderTempla
   const { data: dbTenants } = useTenants();
 
   // Standard predefined providers for ease of use
-  const standardProviders = ['kavenegar', 'twilio', 'bale', 'sms', 'email', 'push'];
+  const standardProviders = ['kavenegar', 'farazsms', 'twilio', 'bale', 'sms', 'email', 'push'];
 
   // Combine db providers and standard list
   const providerNames = Array.from(new Set([

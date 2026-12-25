@@ -478,6 +478,7 @@
     "no_config_needed": "This provider type does not require additional configuration.",
     "types": {
       "kavenegar": "Kavenegar",
+      "farazsms": "Faraz SMS",
       "twilio": "Twilio",
       "tencent": "Tencent Cloud",
       "huawei": "Huawei Cloud",
@@ -497,6 +498,11 @@
         "apiKey": "API Key",
         "template": "Template Name",
         "senderId": "Sender Line (for plain-text sends)"
+      },
+      "farazsms": {
+        "apiKey": "API Key",
+        "template": "Pattern Code",
+        "senderId": "Sender Line (line_number)"
       },
       "twilio": {
         "accessId": "Account SID",

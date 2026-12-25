@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/minisource/notifier/internal/models"
@@ -69,7 +70,7 @@ func CheckAccountBalance(ctx context.Context, p *models.Provider) *BalanceResult
 	}
 
 	// Balance fetching is only meaningful for providers whose client exposes
-	// AccountInfo (currently Kavenegar). Other SMS providers and non-SMS
+	// AccountInfo (Kavenegar, Faraz SMS). Other SMS providers and non-SMS
 	// channels are honestly marked unsupported rather than guessed.
 	if p.Channel != "sms" {
 		return res
@@ -86,6 +87,10 @@ func CheckAccountBalance(ctx context.Context, p *models.Provider) *BalanceResult
 		res.ErrorKind = "configuration"
 		res.ErrorMessage = fmt.Sprintf("create sms client: %v", err)
 		return res
+	}
+
+	if strings.EqualFold(cfg.Provider, "farazsms") {
+		return fillFarazSMSBalance(ctx, client, res)
 	}
 
 	bc, ok := client.(BalanceCheckable)
@@ -117,6 +122,41 @@ func CheckAccountBalance(ctx context.Context, p *models.Provider) *BalanceResult
 	if info.ExpireDate != nil {
 		res.PlanExpiresAt = info.ExpireDate
 	}
+	if info.ProviderStatus != 0 {
+		t := time.Now()
+		res.ProviderReportedAt = &t
+	}
+	return res
+}
+
+type farazSMSBalanceCheckable interface {
+	AccountInfo(ctx context.Context) (*smsproviders.FarazSMSAccountInfo, error)
+}
+
+func fillFarazSMSBalance(ctx context.Context, client smsproviders.SmsClient, res *BalanceResult) *BalanceResult {
+	bc, ok := client.(farazSMSBalanceCheckable)
+	if !ok {
+		return res
+	}
+
+	start := time.Now()
+	info, err := bc.AccountInfo(ctx)
+	res.LatencyMs = time.Since(start).Milliseconds()
+	if err != nil {
+		kind, code, msg := smsproviders.NormalizeFarazSMSBalanceError(err)
+		res.ErrorKind = kind
+		res.ErrorCode = code
+		res.ErrorMessage = msg
+		return res
+	}
+
+	res.CapabilityMode = models.BalanceCapabilityAutomatic
+	res.Success = true
+	res.BalanceValue = info.RemainCredit
+	// Faraz SMS reports a monetary credit balance (balanceAmount) in Toman.
+	res.BalanceUnit = "toman"
+	res.Currency = "IRT"
+	res.AccountStatus = "active"
 	if info.ProviderStatus != 0 {
 		t := time.Now()
 		res.ProviderReportedAt = &t

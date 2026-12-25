@@ -478,6 +478,7 @@
     "no_config_needed": "این نوع ارائه‌دهنده به پیکربندی اضافه‌ای نیاز ندارد.",
     "types": {
       "kavenegar": "کاوه‌نگار",
+      "farazsms": "فراز اس‌ام‌اس",
       "twilio": "توایلیو",
       "tencent": "تنسنت کلود",
       "huawei": "هوآوی کلود",
@@ -497,6 +498,11 @@
         "apiKey": "کلید API",
         "template": "نام قالب",
         "senderId": "خط ارسال (برای ارسال متن ساده)"
+      },
+      "farazsms": {
+        "apiKey": "کلید API",
+        "template": "کد الگو",
+        "senderId": "خط ارسال (line_number)"
       },
       "twilio": {
         "accessId": "Account SID",
